@@ -2,10 +2,9 @@
 // Aprende Fácil - MVP PC03: Ruta lineal + Sqlite3 
 // ============================================
 
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LLMClient } from './llm-client.js';
 import { learningData, MAIN_FLOW_NODE_IDS } from './data.js';
+import { ConstellationScene } from './scene/constellation.js';
 
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
 
@@ -18,7 +17,7 @@ const CONFIG = {
         fov: 60,
         near: 0.1,
         far: 1000,
-        linePos: [0, 16, 55],
+        linePos: [0, 8, 42],
         spiralPos: [0, 22, 82]
     },
     colors: {
@@ -37,6 +36,41 @@ const CONFIG = {
 
 const API_BASE_URL = 'http://localhost:3001/api';
 const STUDENT_ID = 'demo-student';
+
+const PRIMARY_NODES = [
+    {
+        id: 'diagnostic',
+        nombre: 'Diagnostica',
+        descripcion: 'Identifica el tema y los conocimientos iniciales del estudiante.',
+        estado: 'Disponible',
+        locked: false,
+        color: 0xf59e0b,
+        position: [-14, 0, 0],
+        conexiones: ['reinforcement']
+    },
+    {
+        id: 'reinforcement',
+        nombre: 'Refuerza',
+        descripcion: 'Presentará contenido adaptado para trabajar los puntos que requieren refuerzo.',
+        estado: 'Bloqueado',
+        locked: true,
+        color: 0x3b82f6,
+        position: [0, 0, 0],
+        conexiones: ['assessment']
+    },
+    {
+        id: 'assessment',
+        nombre: 'Demuestra',
+        descripcion: 'Permitirá comprobar el dominio alcanzado al finalizar el refuerzo.',
+        estado: 'Bloqueado',
+        locked: true,
+        color: 0x22c55e,
+        position: [14, 0, 0],
+        conexiones: []
+    }
+];
+
+const PRIMARY_NODE_IDS = PRIMARY_NODES.map(node => node.id);
 
 const SUBJECT_QUIZZES = {
     derivadas: {
@@ -120,19 +154,10 @@ class LearningConstellationsApp {
         this.apiKey = null;
         this.llm = null;
         this.currentAgent = null;
-        this.scene = null;
-        this.camera = null;
-        this.renderer = null;
-        this.controls = null;
-        this.raycaster = new THREE.Raycaster();
-        this.mouse = new THREE.Vector2();
-        this.nodes = [];
-        this.connections = [];
+        this.constellation = null;
         this.currentView = 'line';
         this.showAllConnections = false;
-        this.hoveredNode = null;
         this.selectedNode = null;
-        this.animationTime = 0;
         this.currentTemperature = 0.5;
         this.lastAgentResponse = '';
         this.isListening = false;
@@ -142,31 +167,19 @@ class LearningConstellationsApp {
         this.autoSpeak = false;
         this.currentTtsProvider = 'browser';
         this.voiceProfiles = [];
-        this.lineGuide = null;
-        this.spiralGuide = null;
         this.progress = this.createEmptyProgress();
         this.currentPdfText = '';
+        this.dialogTrigger = null;
 
         this.init();
     }
 
-    async init() {
-        this.showApiKeyModal();
+    init() {
         this.setupScene();
         this.loadData();
-
-        await this.loadProgressFromApi();
-        await this.loadVoiceProfilesFromApi();
-
-        this.renderLegend();
         this.setupInteraction();
         this.setupUI();
-        this.setView('line', { skipCamera: true });
-        this.updateAllNodeStates();
-        this.updateProgressUI();
-        this.animate();
-
-        window.addEventListener('resize', () => this.onResize());
+        this.constellation.start();
     }
 
     async loadProgressFromApi() {
@@ -324,343 +337,19 @@ class LearningConstellationsApp {
 
     setupScene() {
         const container = document.getElementById('canvas-container');
-        const width = container.clientWidth;
-        const height = container.clientHeight;
-
-        this.scene = new THREE.Scene();
-        this.scene.background = new THREE.Color(CONFIG.colors.background);
-        this.scene.fog = new THREE.FogExp2(CONFIG.colors.background, 0.008);
-
-        this.camera = new THREE.PerspectiveCamera(
-            CONFIG.camera.fov,
-            width / height,
-            CONFIG.camera.near,
-            CONFIG.camera.far
-        );
-        this.camera.position.set(...CONFIG.camera.linePos);
-        this.camera.lookAt(0, 0, 0);
-
-        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        this.renderer.setSize(width, height);
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        this.renderer.setClearColor(CONFIG.colors.background);
-        container.appendChild(this.renderer.domElement);
-
-        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-        this.controls.enableDamping = true;
-        this.controls.dampingFactor = 0.05;
-        this.controls.minDistance = 8;
-        this.controls.maxDistance = 190;
-        this.controls.autoRotate = false;
-        this.controls.autoRotateSpeed = 0.25;
-
-        this.setupLighting();
-        this.createStarfield();
-        this.createGuides();
-    }
-
-    setupLighting() {
-        const ambient = new THREE.AmbientLight(0x404060, 0.45);
-        this.scene.add(ambient);
-
-        const mainLight = new THREE.DirectionalLight(0xffffff, 0.85);
-        mainLight.position.set(50, 50, 50);
-        this.scene.add(mainLight);
-
-        const fillLight = new THREE.DirectionalLight(0x4444aa, 0.35);
-        fillLight.position.set(-50, 20, -50);
-        this.scene.add(fillLight);
-
-        const pointLight = new THREE.PointLight(0xffffff, 0.45, 160);
-        pointLight.position.set(0, 10, 0);
-        this.scene.add(pointLight);
-    }
-
-    createStarfield() {
-        const starsGeometry = new THREE.BufferGeometry();
-        const starsCount = 1700;
-        const positions = new Float32Array(starsCount * 3);
-        const colors = new Float32Array(starsCount * 3);
-
-        for (let i = 0; i < starsCount; i++) {
-            const i3 = i * 3;
-            positions[i3] = (Math.random() - 0.5) * 620;
-            positions[i3 + 1] = (Math.random() - 0.5) * 620;
-            positions[i3 + 2] = (Math.random() - 0.5) * 620;
-            colors[i3] = 0.85 + Math.random() * 0.15;
-            colors[i3 + 1] = 0.85 + Math.random() * 0.15;
-            colors[i3 + 2] = 0.9 + Math.random() * 0.1;
-        }
-
-        starsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        starsGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-        const starsMaterial = new THREE.PointsMaterial({
-            size: 0.5,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.75,
-            sizeAttenuation: true
-        });
-
-        this.scene.add(new THREE.Points(starsGeometry, starsMaterial));
-    }
-
-    createGuides() {
-        this.lineGuide = this.createLineGuide();
-        this.spiralGuide = this.createSpiralGuide();
-        this.scene.add(this.lineGuide);
-        this.scene.add(this.spiralGuide);
-    }
-
-    createLineGuide() {
-        const group = new THREE.Group();
-        const points = MAIN_FLOW_NODE_IDS.map((_, index) => this.getLinePosition(index + 1));
-        const geometry = new THREE.BufferGeometry().setFromPoints(points);
-        const material = new THREE.LineBasicMaterial({
-            color: 0x4facfe,
-            transparent: true,
-            opacity: 0.38
-        });
-        group.add(new THREE.Line(geometry, material));
-
-        points.forEach((point, index) => {
-            const ring = new THREE.Mesh(
-                new THREE.TorusGeometry(1.65, 0.04, 12, 48),
-                new THREE.MeshBasicMaterial({ color: 0x4facfe, transparent: true, opacity: 0.18 })
-            );
-            ring.position.copy(point);
-            ring.rotation.x = Math.PI / 2;
-            ring.name = `line-step-${index + 1}`;
-            group.add(ring);
-        });
-
-        return group;
-    }
-
-    createSpiralGuide() {
-        const group = new THREE.Group();
-        const points = [];
-        const turns = 2.5;
-        const pointsPerTurn = 70;
-
-        for (let i = 0; i <= turns * pointsPerTurn; i++) {
-            const t = i / pointsPerTurn;
-            const angle = t * 2 * Math.PI;
-            const r = 4 + t * 3.1;
-            points.push(new THREE.Vector3(
-                r * Math.cos(angle),
-                r * Math.sin(angle),
-                (t - 1.25) * 7
-            ));
-        }
-
-        const geometry = new THREE.BufferGeometry().setFromPoints(points);
-        const material = new THREE.LineBasicMaterial({
-            color: 0x333355,
-            transparent: true,
-            opacity: 0.32
-        });
-        group.add(new THREE.Line(geometry, material));
-        return group;
+        this.constellation = new ConstellationScene({
+            container,
+            config: CONFIG,
+            mainFlowNodeIds: PRIMARY_NODE_IDS
+        }).initialize();
     }
 
     loadData() {
-        learningData.events.forEach(event => this.createNode(event));
-        this.createConnections();
-        this.updateAllNodeStates();
-    }
-
-    getLinePosition(order) {
-        const step = Math.max(1, Number(order) || 1) - 1;
-        const x = (step - 2.5) * 11.5;
-        const y = Math.sin(step * 0.75) * 2.5;
-        const z = Math.cos(step * 0.75) * 2.0;
-        return new THREE.Vector3(x, y, z);
-    }
-
-    getSpiralPosition(order, category) {
-        const step = Math.max(1, Number(order) || 1) - 1;
-        const total = MAIN_FLOW_NODE_IDS.length;
-
-        const angle = (step / total) * Math.PI * 2;
-        const radius = 12 + (step % 2) * 5;
-
-        const x = radius * Math.cos(angle);
-        const y = radius * Math.sin(angle);
-        const z = (step - (total - 1) / 2) * 2.2;
-
-        return new THREE.Vector3(x, y, z);
-    }
-
-    getPositionForView(eventData, view = this.currentView) {
-        return view === 'spiral'
-            ? this.getSpiralPosition(eventData.orden, eventData.categoria)
-            : this.getLinePosition(eventData.orden);
-    }
-
-    categoryIndex(category) {
-        const categories = ['concepto', 'interfaz', 'evaluacion', 'accesibilidad', 'gamificacion'];
-        return Math.max(0, categories.indexOf(category));
+        this.constellation.loadNodes(PRIMARY_NODES);
     }
 
     getCategoryColor(category) {
-        return CONFIG.colors[category] || CONFIG.colors.default;
-    }
-
-    createNode(eventData) {
-        const position = this.getPositionForView(eventData, 'line');
-        const baseRadius = 0.65 + eventData.importancia * 0.075;
-        const color = this.getCategoryColor(eventData.categoria);
-
-        const geometry = new THREE.SphereGeometry(baseRadius, 32, 32);
-        const material = new THREE.MeshPhongMaterial({
-            color,
-            emissive: color,
-            emissiveIntensity: 0.5,
-            transparent: true,
-            opacity: 0.95,
-            shininess: 100
-        });
-
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.copy(position);
-        mesh.userData = {
-            ...eventData,
-            originalScale: 1,
-            baseRadius,
-            originalColor: color,
-            flowNode: MAIN_FLOW_NODE_IDS.includes(eventData.id)
-        };
-
-        this.scene.add(mesh);
-        this.nodes.push(mesh);
-        this.createGlow(mesh, color, baseRadius);
-        this.createRing(mesh, color, baseRadius);
-        this.createLabel(mesh, eventData.nombre, `Paso ${eventData.orden}`);
-        return mesh;
-    }
-
-    createGlow(parentMesh, color, baseRadius) {
-        const glow = new THREE.Mesh(
-            new THREE.SphereGeometry(baseRadius * 2.15, 32, 32),
-            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.12 })
-        );
-        glow.name = 'glow';
-        parentMesh.add(glow);
-    }
-
-    createRing(parentMesh, color, baseRadius) {
-        const ring = new THREE.Mesh(
-            new THREE.RingGeometry(baseRadius * 1.35, baseRadius * 1.55, 32),
-            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24, side: THREE.DoubleSide })
-        );
-        ring.name = 'ring';
-        ring.rotation.x = Math.PI / 2;
-        parentMesh.add(ring);
-    }
-
-    createLabel(parentMesh, name, subtitle) {
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d');
-        canvas.width = 320;
-        canvas.height = 86;
-
-        context.fillStyle = 'rgba(0, 0, 0, 0.65)';
-        context.roundRect(0, 0, 320, 86, 10);
-        context.fill();
-
-        context.font = 'bold 19px Arial';
-        context.fillStyle = '#ffffff';
-        context.textAlign = 'center';
-        context.fillText(name, 160, 34);
-
-        context.font = '15px Arial';
-        context.fillStyle = '#88ccff';
-        context.fillText(subtitle, 160, 62);
-
-        const texture = new THREE.CanvasTexture(canvas);
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, opacity: 0.9 }));
-        sprite.scale.set(8.7, 2.35, 1);
-        sprite.position.y = parentMesh.userData.baseRadius * 3 + 1.2;
-        sprite.name = 'label';
-        parentMesh.add(sprite);
-    }
-
-    createConnections() {
-        this.nodes.forEach(sourceNode => {
-            const sourceData = sourceNode.userData;
-            if (!sourceData.conexiones?.length) return;
-
-            sourceData.conexiones.forEach(targetId => {
-                const targetNode = this.nodes.find(n => n.userData.id === targetId);
-                if (!targetNode) return;
-                this.createConnectionCurve(sourceNode, targetNode);
-            });
-        });
-        this.updateConnectionGeometries();
-    }
-
-    createConnectionCurve(nodeA, nodeB) {
-        const geometry = new THREE.BufferGeometry();
-        const material = new THREE.LineBasicMaterial({
-            color: CONFIG.colors.connection,
-            transparent: true,
-            opacity: 0.28
-        });
-        const line = new THREE.Line(geometry, material);
-        line.name = 'connection';
-        this.scene.add(line);
-
-        this.connections.push({ source: nodeA, target: nodeB, mesh: line });
-    }
-
-    buildConnectionPoints(nodeA, nodeB) {
-        const start = nodeA.position.clone();
-        const end = nodeB.position.clone();
-        const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-
-        if (this.currentView === 'spiral') {
-            mid.z += 5.5;
-        } else {
-            mid.y += 3.3;
-            mid.z += 1.5;
-        }
-
-        const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-        return curve.getPoints(46);
-    }
-
-    updateConnectionGeometries() {
-        this.connections.forEach(conn => {
-            const points = this.buildConnectionPoints(conn.source, conn.target);
-            conn.mesh.geometry.dispose();
-            conn.mesh.geometry = new THREE.BufferGeometry().setFromPoints(points);
-        });
-    }
-
-    updateConnectionsVisibility() {
-        this.connections.forEach(conn => {
-            const sourceVisible = conn.source.visible;
-            const targetVisible = conn.target.visible;
-            conn.mesh.visible = sourceVisible && targetVisible;
-            if (!conn.mesh.visible) return;
-
-            if (this.currentView === 'line') {
-                conn.mesh.material.opacity = this.showAllConnections ? 0.48 : 0.28;
-                return;
-            }
-
-            if (this.showAllConnections) {
-                conn.mesh.material.opacity = 0.45;
-                return;
-            }
-
-            const distToSource = this.camera.position.distanceTo(conn.source.position);
-            const distToTarget = this.camera.position.distanceTo(conn.target.position);
-            const minDist = Math.min(distToSource, distToTarget);
-            conn.mesh.material.opacity = minDist < 32 ? Math.min(0.58, (32 - minDist) / 22) : 0.0;
-        });
+        return this.constellation.getCategoryColor(category);
     }
 
     createEmptyProgress() {
@@ -680,310 +369,127 @@ class LearningConstellationsApp {
     }
 
     setupInteraction() {
-        const canvas = this.renderer.domElement;
-        canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
-        canvas.addEventListener('click', (e) => this.onClick(e));
-        canvas.addEventListener('mousedown', () => { this.controls.autoRotate = false; });
+        this.constellation.setupInteraction({
+            onNodeHover: (node, event) => this.showNodeTooltip(node, event),
+            onNodeLeave: () => this.hideNodeTooltip(),
+            onNodeVisualReset: (node) => this.constellation.restoreNodeAppearance(node),
+            onNodeSelect: (node) => this.selectNode(
+                node,
+                this.constellation.getInteractionElement()
+            ),
+            onCanvasDeselect: () => this.hideNodeTooltip()
+        });
     }
 
-    getMainNodeFromIntersection(object) {
-        let current = object;
-        while (current) {
-            if (this.nodes.includes(current)) return current;
-            current = current.parent;
-        }
-        return null;
-    }
-
-    onMouseMove(event) {
-        const rect = this.renderer.domElement.getBoundingClientRect();
-        this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-        this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-        this.raycaster.setFromCamera(this.mouse, this.camera);
-        const intersects = this.raycaster.intersectObjects(this.nodes.filter(n => n.visible), true);
-        const tooltip = document.getElementById('tooltip');
-
-        if (intersects.length > 0) {
-            const node = this.getMainNodeFromIntersection(intersects[0].object);
-            if (!node?.userData) {
-                tooltip.classList.add('hidden');
-                this.renderer.domElement.style.cursor = 'default';
-                return;
-            }
-
-            if (this.hoveredNode !== node) {
-                this.unhoverNode();
-                this.hoverNode(node);
-                this.hoveredNode = node;
-            }
-
-            const data = node.userData;
-            const estado = this.progress.completed[data.id] ? 'Completado' : this.isNextSuggestedNode(data.id) ? 'Siguiente sugerido' : 'Pendiente';
-            tooltip.classList.remove('hidden');
-            tooltip.innerHTML = `
-                <div class="tooltip-name">${this.escapeHtml(data.nombre)}</div>
-                <div class="tooltip-year">Paso ${data.orden} · ${this.escapeHtml(data.nivel)} · ${estado}</div>
-                <div class="tooltip-summary">${this.escapeHtml(data.resumen).substring(0, 115)}...</div>
-            `;
-            tooltip.style.left = `${event.clientX + 15}px`;
-            tooltip.style.top = `${event.clientY + 15}px`;
-            this.renderer.domElement.style.cursor = 'pointer';
-        } else {
-            this.unhoverNode();
-            this.hoveredNode = null;
-            tooltip.classList.add('hidden');
-            this.renderer.domElement.style.cursor = 'default';
-        }
-    }
-
-    hoverNode(node) {
-        node.scale.setScalar(1.28);
-        node.material.emissiveIntensity = 0.9;
-        const glow = node.getObjectByName('glow');
-        if (glow) glow.material.opacity = 0.28;
-        const ring = node.getObjectByName('ring');
-        if (ring) ring.material.opacity = 0.58;
-    }
-
-    unhoverNode() {
-        if (!this.hoveredNode) return;
-        this.hoveredNode.scale.setScalar(1);
-        this.updateNodeStateVisual(this.hoveredNode);
-    }
-
-    onClick(event) {
-        const rect = this.renderer.domElement.getBoundingClientRect();
-        const mouse = new THREE.Vector2(
-            ((event.clientX - rect.left) / rect.width) * 2 - 1,
-            -((event.clientY - rect.top) / rect.height) * 2 + 1
-        );
-
-        this.raycaster.setFromCamera(mouse, this.camera);
-        const intersects = this.raycaster.intersectObjects(this.nodes.filter(n => n.visible), true);
-
-        if (intersects.length > 0) {
-            const selectedNode = this.getMainNodeFromIntersection(intersects[0].object);
-            if (selectedNode) this.selectNode(selectedNode);
-        } else {
-            this.deselectNode();
-        }
-    }
-
-    selectNode(node) {
-        this.selectedNode = node;
+    showNodeTooltip(node, event) {
         const data = node.userData;
-        const infoPanel = document.getElementById('info-panel');
-        infoPanel.classList.remove('hidden');
+        const tooltip = document.getElementById("tooltip");
 
-        document.getElementById('info-title').textContent = data.nombre;
-        document.getElementById('info-year').textContent = `Paso ${data.orden} · Nivel: ${data.nivel} · Módulo: ${data.modulo}`;
-        document.getElementById('info-summary').textContent = data.resumen;
-        document.getElementById('info-help').textContent = data.ayuda;
+        tooltip.classList.remove("hidden");
+        tooltip.innerHTML = `
+            <div class="tooltip-name">${this.escapeHtml(data.nombre)}</div>
+            <div class="tooltip-year">Estado: ${this.escapeHtml(data.estado)}</div>
+            <div class="tooltip-summary">${this.escapeHtml(data.descripcion)}</div>
+        `;
+        tooltip.style.left = `${event.clientX + 15}px`;
+        tooltip.style.top = `${event.clientY + 15}px`;
+        this.constellation.setCursor("pointer");
+    }
 
-        const stateEl = document.getElementById('node-progress-state');
-        stateEl.textContent = this.progress.completed[data.id]
-            ? 'Nodo completado'
-            : this.isNextSuggestedNode(data.id)
-                ? 'Siguiente nodo sugerido'
-                : 'Nodo pendiente';
+    hideNodeTooltip() {
+        document.getElementById("tooltip").classList.add("hidden");
+        this.constellation.setCursor("default");
+    }
 
-        const catEl = document.getElementById('info-category');
-        catEl.textContent = `${(data.categoria || 'sin categoria').toUpperCase()} · Agente: ${data.agente}`;
-        catEl.style.background = `#${this.getCategoryColor(data.categoria).toString(16).padStart(6, '0')}33`;
-        catEl.style.color = `#${this.getCategoryColor(data.categoria).toString(16).padStart(6, '0')}`;
+    selectNode(node, trigger = null) {
+        this.selectedNode = node;
+        this.hideNodeTooltip();
+        this.constellation.clearHover();
+        const data = node.userData;
+        const dialog = document.getElementById('node-dialog');
+        const interactionElement = trigger || document.activeElement;
 
-        document.getElementById('quiz-panel').classList.add('hidden');
-        document.getElementById('quiz-panel').innerHTML = '';
-        document.getElementById('share-output').classList.add('hidden');
-        document.getElementById('share-output').value = '';
+        if (interactionElement === this.constellation.getInteractionElement()) {
+            interactionElement.focus({ preventScroll: true });
+        }
 
-        document.getElementById('btn-chat').onclick = () => this.openChat(data);
-        document.getElementById('btn-complete-node').onclick = () => this.markNodeCompleted(data.id, { source: 'manual' });
-        document.getElementById('btn-quiz').onclick = () => this.showQuizForNode(data);
-        document.getElementById('btn-share').onclick = () => this.shareProgress(data);
+        this.dialogTrigger = interactionElement;
+        dialog.style.setProperty(
+            '--node-color',
+            `#${data.color.toString(16).padStart(6, '0')}`
+        );
+        dialog.classList.toggle('is-locked', data.locked);
+        document.getElementById('dialog-node-title').textContent = data.nombre;
+        document.getElementById('dialog-node-description').textContent = data.descripcion;
+        document.getElementById('dialog-node-state').textContent = `Estado: ${data.estado}`;
 
-        this.focusCameraOnNode(node);
+        this.constellation.focusCameraOnNode(node);
+        if (!dialog.open) dialog.showModal();
+        document.getElementById('dialog-close').focus();
     }
 
     deselectNode() {
         this.selectedNode = null;
-        document.getElementById('info-panel').classList.add('hidden');
-    }
-
-    focusCameraOnNode(node) {
-        const targetPos = node.position.clone();
-        const cameraOffset = this.currentView === 'spiral'
-            ? new THREE.Vector3(0, 13, 28)
-            : new THREE.Vector3(0, 12, 26);
-        const endCamera = targetPos.clone().add(cameraOffset);
-        const startPos = this.camera.position.clone();
-        const startTarget = this.controls.target.clone();
-        let progress = 0;
-
-        const animateCamera = () => {
-            progress += 0.035;
-            if (progress >= 1) {
-                this.controls.target.copy(node.position);
-                return;
-            }
-            const ease = 1 - Math.pow(1 - progress, 3);
-            this.camera.position.lerpVectors(startPos, endCamera, ease);
-            this.controls.target.lerpVectors(startTarget, node.position, ease);
-            requestAnimationFrame(animateCamera);
-        };
-        animateCamera();
+        const dialog = document.getElementById('node-dialog');
+        if (dialog.open) dialog.close();
     }
 
     setupUI() {
-        document.getElementById('btn-view-line').addEventListener('click', () => this.setView('line'));
-        document.getElementById('btn-view-spiral').addEventListener('click', () => this.setView('spiral'));
-
-        document.getElementById('btn-connections').addEventListener('click', (e) => {
-            this.showAllConnections = !this.showAllConnections;
-            e.target.classList.toggle('active', this.showAllConnections);
-            e.target.setAttribute('aria-pressed', String(this.showAllConnections));
-            e.target.textContent = this.showAllConnections ? 'Ocultar conexiones' : 'Ver conexiones';
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            this.resetCamera();
         });
 
-        document.getElementById('btn-reset').addEventListener('click', () => this.resetCamera());
-        document.getElementById('btn-reset-progress').addEventListener('click', () => this.resetProgress());
-
-        document.getElementById('filter-category').addEventListener('change', (e) => this.applyVisibilityFilters());
-        document.getElementById('search-node').addEventListener('input', () => this.applyVisibilityFilters());
-        document.getElementById('info-close').addEventListener('click', () => this.deselectNode());
-
-        document.getElementById('chat-close').addEventListener('click', () => {
-            this.closeChatAndReturnToNode();
-        });
-
-        document.getElementById('tts-provider-select')?.addEventListener('change', (e) => {
-            this.currentTtsProvider = e.target.value;
-
-            const selectedLabel = e.target.options[e.target.selectedIndex].text;
-
-            this.addMessage(
-                'system',
-                `Motor TTS cambiado a: ${this.escapeHtml(selectedLabel)}.`
-            );
-        });
-
-        const backNodeBtn = document.getElementById('btn-back-node');
-        if (backNodeBtn) {
-            backNodeBtn.addEventListener('click', () => {
-                this.closeChatAndReturnToNode();
+        document.querySelectorAll('[data-node-id]').forEach(button => {
+            button.addEventListener('click', () => {
+                const node = this.constellation.findNodeById(button.dataset.nodeId);
+                if (node) this.selectNode(node, button);
             });
-        }
-        document.getElementById('chat-send').addEventListener('click', () => this.sendChatMessage());
-        document.getElementById('chat-input').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.target.disabled) this.sendChatMessage();
         });
 
-        const temperatureSelect = document.getElementById('temperature-select');
-        temperatureSelect.addEventListener('change', (e) => {
-            this.currentTemperature = Number(e.target.value);
-            if (this.llm) this.llm.setTemperature(this.currentTemperature);
-            if (!document.getElementById('chat-panel').classList.contains('hidden')) {
-                this.addMessage('system', `Temperatura ajustada a ${this.currentTemperature.toFixed(1)}.`);
-            }
+        const dialog = document.getElementById('node-dialog');
+        document.getElementById('dialog-close').addEventListener('click', () => {
+            dialog.close();
         });
-
-        this.populateVoiceProfileSelect();
-
-        document.getElementById('btn-speak-last').addEventListener('click', () => {
-            if (!this.lastAgentResponse) {
-                this.addMessage('system', 'Todavía no hay una respuesta del agente para leer.');
-                return;
-            }
-            this.speakText(this.lastAgentResponse);
-        });
-        document.getElementById('btn-voice-input').addEventListener('click', () => this.startVoiceInput());
-
-        document.getElementById('voice-profile-select')?.addEventListener('change', (e) => {
-            this.currentVoiceProfile = e.target.value;
-
-            const selectedLabel = e.target.options[e.target.selectedIndex].text;
-            this.addMessage('system', `Perfil VUI cambiado a: ${this.escapeHtml(selectedLabel)}.`);
-        });
-
-        document.getElementById('auto-speak-toggle')?.addEventListener('change', (e) => {
-            this.autoSpeak = e.target.checked;
-            this.addMessage(
-                'system',
-                this.autoSpeak ? 'Lectura automática activada.' : 'Lectura automática desactivada.'
-            );
-        });
-
-        document.getElementById('btn-stop-speech')?.addEventListener('click', () => {
-            this.stopSpeech();
-        });
-
-        if ('speechSynthesis' in window) {
-            window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
-        }
-
-        document.getElementById('pdf-input')?.addEventListener('change', (event) => {
-            this.handlePdfUpload(event);
-        });
-
-        document.getElementById('btn-pdf-summary')?.addEventListener('click', () => {
-            this.generateFromPdf('summary');
-        });
-
-        document.getElementById('btn-pdf-flashcards')?.addEventListener('click', () => {
-            this.generateFromPdf('flashcards');
+        dialog.addEventListener('close', () => {
+            this.selectedNode = null;
+            const trigger = this.dialogTrigger;
+            this.dialogTrigger = null;
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         });
     }
 
     setView(view, options = {}) {
         this.currentView = view;
-        const isLine = view === 'line';
+        const isLine = view === "line";
 
-        document.getElementById('btn-view-line').classList.toggle('active', isLine);
-        document.getElementById('btn-view-line').setAttribute('aria-pressed', String(isLine));
-        document.getElementById('btn-view-spiral').classList.toggle('active', !isLine);
-        document.getElementById('btn-view-spiral').setAttribute('aria-pressed', String(!isLine));
+        document.getElementById("btn-view-line").classList.toggle("active", isLine);
+        document.getElementById("btn-view-line").setAttribute("aria-pressed", String(isLine));
+        document.getElementById("btn-view-spiral").classList.toggle("active", !isLine);
+        document.getElementById("btn-view-spiral").setAttribute("aria-pressed", String(!isLine));
 
-        if (this.lineGuide) this.lineGuide.visible = isLine;
-        if (this.spiralGuide) this.spiralGuide.visible = !isLine;
-        this.controls.autoRotate = !isLine;
-
-        this.nodes.forEach(node => {
-            const target = this.getPositionForView(node.userData, view);
-            node.position.copy(target);
-        });
-        this.updateConnectionGeometries();
+        this.constellation.setView(view);
         this.applyVisibilityFilters();
 
         if (!options.skipCamera) this.resetCamera();
     }
 
     resetCamera() {
-        const cameraPos = this.currentView === 'line' ? CONFIG.camera.linePos : CONFIG.camera.spiralPos;
-        this.camera.position.set(...cameraPos);
-        this.controls.target.set(0, 0, 0);
-        this.controls.autoRotate = this.currentView === 'spiral';
+        this.constellation.resetCamera();
         this.deselectNode();
     }
 
     applyVisibilityFilters() {
-        const category = document.getElementById('filter-category').value;
-        const query = document.getElementById('search-node').value.trim().toLowerCase();
+        const category = document.getElementById("filter-category").value;
+        const query = document.getElementById("search-node").value.trim().toLowerCase();
 
-        this.nodes.forEach(node => {
-            const data = node.userData;
-            const categoryMatch = category === 'all' || data.categoria === category;
+        this.constellation.setNodeVisibility(data => {
+            const categoryMatch = category === "all" || data.categoria === category;
             const queryMatch = !query ||
                 data.nombre.toLowerCase().includes(query) ||
                 data.categoria.toLowerCase().includes(query) ||
                 data.resumen.toLowerCase().includes(query) ||
                 String(data.orden).includes(query);
-            const visible = categoryMatch && queryMatch;
-            node.visible = visible;
-            ['glow', 'ring', 'label'].forEach(name => {
-                const child = node.getObjectByName(name);
-                if (child) child.visible = visible;
-            });
+            return categoryMatch && queryMatch;
         });
     }
 
@@ -1177,30 +683,15 @@ class LearningConstellationsApp {
     }
 
     updateAllNodeStates() {
-        this.nodes.forEach(node => this.updateNodeStateVisual(node));
+        this.constellation.forEachNode(node => this.updateNodeStateVisual(node));
     }
 
     updateNodeStateVisual(node) {
         const data = node.userData;
-        const completed = Boolean(this.progress.completed[data.id]);
-        const current = this.isNextSuggestedNode(data.id);
-        const baseColor = completed ? CONFIG.colors.completed : data.originalColor;
-        node.material.color.setHex(baseColor);
-        node.material.emissive.setHex(current && !completed ? CONFIG.colors.current : baseColor);
-        node.material.emissiveIntensity = completed ? 0.82 : current ? 0.72 : 0.45;
-        node.material.opacity = completed ? 1.0 : current ? 0.96 : 0.72;
-
-        const glow = node.getObjectByName('glow');
-        if (glow) {
-            glow.material.color.setHex(completed ? CONFIG.colors.completed : baseColor);
-            glow.material.opacity = completed ? 0.22 : current ? 0.2 : 0.1;
-        }
-
-        const ring = node.getObjectByName('ring');
-        if (ring) {
-            ring.material.color.setHex(current && !completed ? CONFIG.colors.current : baseColor);
-            ring.material.opacity = completed ? 0.55 : current ? 0.48 : 0.22;
-        }
+        this.constellation.updateNodeStateVisual(node, {
+            completed: Boolean(this.progress.completed[data.id]),
+            current: this.isNextSuggestedNode(data.id)
+        });
     }
 
     openChat(agentData) {
@@ -1237,7 +728,7 @@ class LearningConstellationsApp {
 
         if (this.selectedNode) {
             document.getElementById('info-panel').classList.remove('hidden');
-            this.focusCameraOnNode(this.selectedNode);
+            this.constellation.focusCameraOnNode(this.selectedNode);
         }
     }
 
@@ -1569,38 +1060,6 @@ ${this.currentPdfText}
     }
     
 
-    animate() {
-        requestAnimationFrame(() => this.animate());
-        this.animationTime = performance.now() * 0.001;
-        this.updateConnectionsVisibility();
-
-        this.nodes.forEach((node, i) => {
-            const ring = node.getObjectByName('ring');
-            if (ring) {
-                const pulse = Math.sin(this.animationTime * 2 + i * 0.45) * 0.05 + 1;
-                ring.scale.setScalar(pulse);
-                ring.rotation.z += 0.006;
-            }
-            const glow = node.getObjectByName('glow');
-            if (glow) {
-                const glowPulse = Math.sin(this.animationTime * 1.5 + i * 0.3) * 0.03 + 1;
-                glow.scale.setScalar(glowPulse);
-            }
-        });
-
-        this.controls.update();
-        this.renderer.render(this.scene, this.camera);
-    }
-
-    onResize() {
-        const container = document.getElementById('canvas-container');
-        const width = container.clientWidth;
-        const height = container.clientHeight;
-        this.camera.aspect = width / height;
-        this.camera.updateProjectionMatrix();
-        this.renderer.setSize(width, height);
-    }
-
     async runTemperatureExperiment(agentId = 'aprendizaje-adaptativo') {
         if (!this.llm || !this.apiKey) {
             alert('Primero configura la API key de Gemini. Evita ejecutar esto muchas veces porque consume cuota.');
@@ -1909,7 +1368,7 @@ ${this.currentPdfText}
         list.querySelectorAll('.legend-node').forEach((item) => {
             item.addEventListener('click', () => {
                 const nodeId = item.dataset.nodeId;
-                const node = this.nodes.find((n) => n.userData.id === nodeId);
+                const node = this.constellation.findNodeById(nodeId);
 
                 if (node) {
                     this.selectNode(node);

@@ -19,159 +19,43 @@
     <header id="header">
         <div class="brand-block">
             <h1>Aprende Fácil</h1>
-            <span>Ruta adaptativa de aprendizaje · MVP PC02</span>
+            <span>Ruta adaptativa de aprendizaje</span>
         </div>
-        <nav id="controls" aria-label="Controles principales del prototipo">
-            <button id="btn-view-line" class="toggle-btn active" type="button" aria-pressed="true">Vista línea</button>
-            <button id="btn-view-spiral" class="toggle-btn" type="button" aria-pressed="false">Vista espiral</button>
-            <button id="btn-connections" class="toggle-btn" type="button" aria-pressed="false">Ver conexiones</button>
+        <nav id="controls" aria-label="Controles de la constelación">
             <button id="btn-reset" class="control-btn" type="button">Reiniciar vista</button>
-            <button id="btn-reset-progress" class="control-btn danger" type="button">Borrar progreso</button>
-            <select id="filter-category" aria-label="Filtrar nodos por categoría">
-                <option value="all">Todas las categorías</option>
-                <option value="concepto">Conceptos</option>
-                <option value="interfaz">Interfaces</option>
-                <option value="evaluacion">Evaluación</option>
-                <option value="accesibilidad">Accesibilidad</option>
-                <option value="gamificacion">Gamificación</option>
-            </select>
-            <input type="search" id="search-node" placeholder="Buscar nodo..." aria-label="Buscar nodo de la ruta">
         </nav>
     </header>
 
-    <aside id="progress-panel" aria-live="polite">
-        <p class="eyebrow">Personalización continua</p>
-        <h2>Progreso del estudiante</h2>
-        <div class="progress-bar" aria-label="Porcentaje de progreso">
-            <div id="progress-fill"></div>
-        </div>
-        <p id="progress-text">0% completado · 0/6 nodos</p>
-        <p id="badge-text" class="badge">Insignia: Explorador inicial</p>
-        <p id="diagnostic-text" class="small-note">Diagnóstico: pendiente</p>
-    </aside>
+    <nav id="stage-navigation" class="stage-navigation" aria-labelledby="stage-navigation-title">
+        <h2 id="stage-navigation-title" class="sr-only">Etapas de aprendizaje</h2>
+        <button class="stage-button diagnostic" type="button" data-node-id="diagnostic">
+            <span class="stage-button-name">Diagnostica</span>
+            <span class="stage-button-state">Disponible</span>
+        </button>
+        <button class="stage-button reinforcement" type="button" data-node-id="reinforcement" aria-disabled="true">
+            <span class="stage-button-name">Refuerza</span>
+            <span class="stage-button-state">Bloqueado</span>
+        </button>
+        <button class="stage-button assessment" type="button" data-node-id="assessment" aria-disabled="true">
+            <span class="stage-button-name">Demuestra</span>
+            <span class="stage-button-state">Bloqueado</span>
+        </button>
+    </nav>
 
-    <aside id="info-panel" class="hidden" aria-live="polite">
-        <button id="info-close" aria-label="Cerrar panel de información">&times;</button>
-        <p id="node-progress-state" class="node-state">Nodo no iniciado</p>
-        <h3 id="info-title"></h3>
-        <p id="info-year"></p>
-        <p id="info-summary"></p>
-        <p id="info-category"></p>
-        <div id="info-help" class="context-help"></div>
-        <div class="info-actions">
-            <button id="btn-complete-node" class="secondary-action" type="button">Marcar completado</button>
-            <button id="btn-quiz" class="secondary-action" type="button">Resolver mini quiz</button>
-            <button id="btn-share" class="secondary-action" type="button">Compartir avance</button>
-            <button id="btn-chat" class="chat-btn" type="button">Conversar con agente</button>
-        </div>
-        <div id="quiz-panel" class="hidden"></div>
-        <textarea id="share-output" class="hidden" readonly aria-label="Mensaje generado para compartir avance"></textarea>
-    </aside>
-
-    <section id="chat-panel" class="hidden" aria-live="polite">
-        <div id="chat-header">
-            <img id="chat-avatar" src="" alt="Avatar del agente">
-            <div>
-                <h3 id="chat-name"></h3>
-                <span id="chat-status">Agente disponible</span>
-            </div>
-            <button id="chat-close" aria-label="Cerrar chat">&times;</button>
-        </div>
-        <div id="chat-messages"></div>
-        <div id="chat-tools">
-            <label for="temperature-select">Temperatura:</label>
-            <select id="temperature-select" aria-label="Temperatura del agente">
-                <option value="0">0.0 Preciso</option>
-                <option value="0.5" selected>0.5 Equilibrado</option>
-                <option value="1">1.0 Creativo</option>
-                <option value="1.5">1.5 Muy creativo</option>
-            </select>
-
-            <label for="voice-profile-select">Perfil VUI:</label>
-            <label for="tts-provider-select">Motor TTS:</label>
-            <select id="tts-provider-select" aria-label="Motor de texto a voz">
-                <option value="browser" selected>Navegador</option>
-                <option value="elevenlabs">ElevenLabs</option>
-            </select>
-            <select id="voice-profile-select" aria-label="Perfil de personalidad de voz">
-                <option value="tutor" selected>Tutor claro</option>
-                <option value="coach">Coach motivador</option>
-                <option value="formal">Formal académico</option>
-                <option value="simple">Modo simple</option>
-            </select>
-
-            <label class="voice-auto">
-                <input type="checkbox" id="auto-speak-toggle">
-                Leer automáticamente
-            </label>
-
-            <button id="btn-speak-last" type="button">🔊 Leer</button>
-            <button id="btn-voice-input" type="button">🎙️ Dictar</button>
-            <button id="btn-stop-speech" type="button">⏹️ Detener</button>
-        </div>
-        <div id="chat-input-area">
-            <input type="text" id="chat-input" placeholder="Pregunta sobre este nodo..." aria-label="Mensaje para el agente">
-            <button id="chat-send" type="button">Enviar</button>
-        </div>
-    </section>
-
-    <div id="api-key-modal" class="modal">
-        <div class="modal-content">
-            <h3>Configurar API Key de Gemini</h3>
-            <p>Para probar el agente LLM real, pega una API key de Google AI Studio. La clave se guarda solo en localStorage del navegador.</p>
-            <p>También puedes omitirla: el prototipo seguirá funcionando con respuestas locales simuladas para no consumir cuota.</p>
-            <p><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Abrir Google AI Studio</a></p>
-            <input type="password" id="api-key-input" placeholder="Ingresa tu API key" autocomplete="off">
-            <div class="modal-buttons">
-                <button id="btn-save-key" type="button">Guardar</button>
-                <button id="btn-skip-key" class="secondary" type="button">Omitir y usar modo local</button>
-            </div>
-            <p class="small-note">No subas capturas, logs ni archivos que muestren la clave.</p>
-        </div>
-    </div>
-
-    <aside id="legend">
-        <h4>Nodos de la ruta</h4>
-
-        <div id="legend-node-list"></div>
-
-        <hr>
-
-        <div class="legend-item">
-            <span class="state-dot completed"></span> Completado
-        </div>
-        <div class="legend-item">
-            <span class="state-dot current"></span> Siguiente sugerido
-        </div>
-    </aside>
-
-    <aside id="help-panel">
-        <h4>Ayuda contextual</h4>
-        <p>Selecciona un nodo para ver su propósito, resolver un mini quiz, escuchar respuestas por voz o conversar con un agente. La línea guía el flujo principal; la espiral sirve para exploración.</p>
-    </aside>
-
-    <aside id="material-panel">
-        <h4>Material de estudio</h4>
-
-        <label for="pdf-input">Subir PDF:</label>
-        <input id="pdf-input" type="file" accept="application/pdf">
-
-        <div class="material-actions">
-            <button id="btn-pdf-summary" type="button">Generar resumen</button>
-            <button id="btn-pdf-flashcards" type="button">Generar flashcards</button>
-        </div>
-
-        <p id="pdf-status" class="small-note">No se ha cargado ningún PDF.</p>
-
-        <textarea 
-            id="pdf-preview" 
-            readonly 
-            placeholder="Aquí aparecerá el texto extraído del PDF..."
-            aria-label="Texto extraído del PDF"></textarea>
-    </aside>
-
-    <main id="canvas-container" aria-label="Visualización 3D de la ruta de aprendizaje"></main>
+    <main id="canvas-container" aria-label="Constelación 3D de las etapas de aprendizaje"></main>
     <div id="tooltip" class="hidden" role="tooltip"></div>
+
+    <dialog id="node-dialog" aria-labelledby="dialog-node-title" aria-describedby="dialog-node-description dialog-node-state">
+        <div class="node-dialog-content">
+            <header class="node-dialog-header">
+                <span class="node-dialog-icon" aria-hidden="true"></span>
+                <h2 id="dialog-node-title"></h2>
+            </header>
+            <p id="dialog-node-description"></p>
+            <p id="dialog-node-state" class="node-dialog-state" role="status"></p>
+            <button id="dialog-close" class="node-dialog-close" type="button">Cerrar</button>
+        </div>
+    </dialog>
 
     <script type="module" src="js/main.js"></script>
 </body>

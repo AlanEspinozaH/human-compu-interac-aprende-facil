@@ -924,3 +924,210 @@ body {
     resize: vertical;
     font-size: 0.82rem;
 }
+
+/* ============================================
+   Rediseño fase 2: tres etapas principales
+   ============================================ */
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+#canvas-container {
+    top: 68px;
+    bottom: 0;
+}
+
+.stage-navigation {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    z-index: 180;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(150px, 190px));
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    background: rgba(10, 14, 39, 0.82);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(12px);
+    transform: translateX(-50%);
+}
+
+.stage-button {
+    --stage-color: #ffffff;
+    display: flex;
+    min-height: 62px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px 14px;
+    border: 1px solid color-mix(in srgb, var(--stage-color) 72%, transparent);
+    border-left-width: 5px;
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--stage-color) 15%, rgba(16, 20, 48, 0.94));
+    color: #ffffff;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.stage-button:hover {
+    background: color-mix(in srgb, var(--stage-color) 24%, rgba(16, 20, 48, 0.94));
+    transform: translateY(-2px);
+}
+
+.stage-button:focus-visible,
+.node-dialog-close:focus-visible,
+#btn-reset:focus-visible {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+.stage-button.diagnostic {
+    --stage-color: #f59e0b;
+}
+
+.stage-button.reinforcement {
+    --stage-color: #3b82f6;
+}
+
+.stage-button.assessment {
+    --stage-color: #22c55e;
+}
+
+.stage-button[aria-disabled="true"] {
+    background: color-mix(in srgb, var(--stage-color) 8%, rgba(16, 20, 48, 0.94));
+}
+
+.stage-button-name {
+    font-size: 0.98rem;
+    font-weight: 750;
+}
+
+.stage-button-state {
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 0.78rem;
+}
+
+.stage-button[aria-disabled="true"] .stage-button-state::before {
+    content: "🔒 ";
+}
+
+#node-dialog {
+    --node-color: #f59e0b;
+    width: min(460px, calc(100vw - 32px));
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--node-color);
+    border-top-width: 5px;
+    border-radius: 18px;
+    background: #151a3c;
+    color: #f5f7ff;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.58);
+}
+
+#node-dialog::backdrop {
+    background: rgba(3, 6, 20, 0.78);
+    backdrop-filter: blur(5px);
+}
+
+.node-dialog-content {
+    padding: 26px;
+}
+
+.node-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.node-dialog-header h2 {
+    color: var(--node-color);
+    font-size: 1.45rem;
+}
+
+.node-dialog-icon {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--node-color);
+    box-shadow: 0 0 18px var(--node-color);
+}
+
+#dialog-node-description {
+    color: #d9def1;
+    line-height: 1.6;
+}
+
+.node-dialog-state {
+    width: fit-content;
+    margin-top: 18px;
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, var(--node-color) 60%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--node-color) 13%, transparent);
+    color: #ffffff;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+#node-dialog.is-locked .node-dialog-state::before {
+    content: "🔒 ";
+}
+
+.node-dialog-close {
+    width: 100%;
+    margin-top: 24px;
+    padding: 11px 16px;
+    border: 1px solid var(--node-color);
+    border-radius: 10px;
+    background: var(--node-color);
+    color: #081020;
+    font: inherit;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+@media (max-width: 768px) {
+    body {
+        overflow: hidden;
+    }
+
+    #header {
+        min-height: 82px;
+        flex-direction: row;
+        align-items: center;
+    }
+
+    #canvas-container {
+        top: 82px;
+    }
+
+    .stage-navigation {
+        width: calc(100% - 24px);
+        bottom: 12px;
+        grid-template-columns: 1fr;
+        gap: 7px;
+        padding: 8px;
+    }
+
+    .stage-button {
+        min-height: 46px;
+        padding: 7px 11px;
+    }
+}
