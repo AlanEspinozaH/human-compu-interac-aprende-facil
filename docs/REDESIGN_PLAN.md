@@ -267,8 +267,8 @@ Colores:
 | 0    | Inspección y baseline                 | Completada |
 | 1    | Separar la lógica de Three.js         | Completada |
 | 2    | Tres nodos y dialog accesible         | Completada |
-| 3    | Trasladar Gemini al backend           | Pendiente  |
-| 4    | Migraciones y sesiones SQLite         | Pendiente  |
+| 3    | Trasladar Gemini al backend           | Completada |
+| 4    | Migraciones y sesiones SQLite         | Completada |
 | 5    | Implementar Diagnostica               | Pendiente  |
 | 6    | Nodos dinámicos de puntos débiles     | Pendiente  |
 | 7    | Implementar Refuerza                  | Pendiente  |
