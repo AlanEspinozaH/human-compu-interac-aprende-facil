@@ -571,6 +571,24 @@ export class ConstellationScene {
         return this.nodes.find(node => node.userData.id === nodeId);
     }
 
+    updateNodeMetadata(node, changes) {
+        Object.assign(node.userData, changes);
+
+        const currentLabel = node.getObjectByName('label');
+        if (currentLabel) {
+            currentLabel.material.map?.dispose();
+            currentLabel.material.dispose();
+            node.remove(currentLabel);
+        }
+
+        this.createLabel(
+            node,
+            node.userData.nombre,
+            node.userData.estado
+        );
+        this.restoreNodeAppearance(node);
+    }
+
     start() {
         if (this.animationFrameId !== null) return;
 

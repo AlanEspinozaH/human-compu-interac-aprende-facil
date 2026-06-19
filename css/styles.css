@@ -1109,3 +1109,207 @@ body {
         padding: 7px 11px;
     }
 }
+
+
+/* Fase 5: flujo Diagnostica */
+#node-dialog {
+    width: min(720px, calc(100vw - 32px));
+    max-height: min(860px, calc(100vh - 32px));
+    overflow-y: auto;
+}
+
+.diagnostic-workflow {
+    margin-top: 20px;
+}
+
+.diagnostic-step {
+    display: grid;
+    gap: 12px;
+    padding: 18px;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: 14px;
+    background: rgba(245, 158, 11, 0.07);
+}
+
+.diagnostic-step h3,
+.diagnostic-step h4 {
+    color: #fbbf24;
+}
+
+.diagnostic-step label,
+.diagnostic-step legend {
+    color: #f5f7ff;
+    font-weight: 700;
+    line-height: 1.45;
+}
+
+.diagnostic-step input[type="text"],
+.diagnostic-step input[type="file"],
+.diagnostic-step textarea {
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 9px;
+    background: rgba(3, 6, 20, 0.42);
+    color: #f5f7ff;
+    font: inherit;
+}
+
+.diagnostic-step textarea {
+    resize: vertical;
+}
+
+.diagnostic-help,
+.diagnostic-question-progress,
+.diagnostic-subtopic,
+.diagnostic-next {
+    color: #cbd5e1;
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+.diagnostic-question-progress {
+    font-weight: 800;
+}
+
+.diagnostic-subtopic {
+    width: fit-content;
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fde68a;
+}
+
+.diagnostic-step fieldset {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+}
+
+.diagnostic-options {
+    display: grid;
+    gap: 9px;
+}
+
+.diagnostic-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    background: rgba(3, 6, 20, 0.3);
+    cursor: pointer;
+}
+
+.diagnostic-option:has(input:checked) {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.14);
+}
+
+.diagnostic-option input {
+    margin-top: 3px;
+}
+
+.diagnostic-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.diagnostic-primary,
+.diagnostic-secondary {
+    padding: 10px 14px;
+    border-radius: 9px;
+    font: inherit;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.diagnostic-primary {
+    border: 1px solid #f59e0b;
+    background: #f59e0b;
+    color: #151a3c;
+}
+
+.diagnostic-secondary {
+    border: 1px solid rgba(245, 158, 11, 0.65);
+    background: transparent;
+    color: #fde68a;
+}
+
+.diagnostic-primary:disabled,
+.diagnostic-secondary:disabled {
+    cursor: wait;
+    opacity: 0.55;
+}
+
+.diagnostic-primary:focus-visible,
+.diagnostic-secondary:focus-visible,
+.diagnostic-step input:focus-visible,
+.diagnostic-step textarea:focus-visible,
+.diagnostic-option:focus-within {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+.diagnostic-error {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid rgba(248, 113, 113, 0.55);
+    border-radius: 9px;
+    background: rgba(127, 29, 29, 0.32);
+    color: #fecaca;
+}
+
+.diagnostic-summary-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+}
+
+.diagnostic-summary-grid ul,
+.diagnostic-mastery {
+    display: grid;
+    gap: 7px;
+    padding-left: 20px;
+    color: #e2e8f0;
+    line-height: 1.4;
+}
+
+.stage-placeholder {
+    margin-top: 18px;
+    padding: 14px;
+    border: 1px solid color-mix(in srgb, var(--node-color) 45%, transparent);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--node-color) 8%, transparent);
+    color: #d9def1;
+    line-height: 1.55;
+}
+
+@media (max-width: 600px) {
+    #node-dialog {
+        max-height: calc(100vh - 20px);
+    }
+
+    .node-dialog-content {
+        padding: 20px;
+    }
+
+    .diagnostic-step {
+        padding: 14px;
+    }
+
+    .diagnostic-actions,
+    .diagnostic-summary-grid {
+        grid-template-columns: 1fr;
+        flex-direction: column;
+    }
+
+    .diagnostic-actions button {
+        width: 100%;
+    }
+}

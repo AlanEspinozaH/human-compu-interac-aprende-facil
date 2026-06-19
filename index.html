@@ -13,7 +13,6 @@
         }
     }
     </script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs" type="module"></script>
 </head>
 <body>
     <header id="header">
@@ -53,6 +52,87 @@
             </header>
             <p id="dialog-node-description"></p>
             <p id="dialog-node-state" class="node-dialog-state" role="status"></p>
+
+            <section id="diagnostic-workflow" class="diagnostic-workflow hidden" aria-label="Flujo de diagnóstico">
+                <form id="diagnostic-source-form" class="diagnostic-step">
+                    <h3>1. Define el material</h3>
+                    <label for="diagnostic-topic">Tema</label>
+                    <input id="diagnostic-topic" name="topic" type="text" maxlength="300"
+                        placeholder="Ejemplo: Derivadas de Cálculo I">
+
+                    <label for="diagnostic-pdf">PDF opcional</label>
+                    <input id="diagnostic-pdf" name="pdf" type="file" accept="application/pdf,.pdf">
+                    <p id="diagnostic-pdf-status" class="diagnostic-help">
+                        Se extraerá texto en el navegador. El archivo completo no se guardará.
+                    </p>
+
+                    <button id="diagnostic-analyze" class="diagnostic-primary" type="submit">
+                        Detectar tema y subtemas
+                    </button>
+                </form>
+
+                <form id="diagnostic-confirm-form" class="diagnostic-step hidden">
+                    <h3>2. Confirma antes de comenzar</h3>
+                    <label for="diagnostic-confirmed-topic">Tema detectado</label>
+                    <input id="diagnostic-confirmed-topic" type="text" maxlength="300" required>
+
+                    <label for="diagnostic-subtopics">Subtemas detectados</label>
+                    <textarea id="diagnostic-subtopics" rows="6" required
+                        aria-describedby="diagnostic-subtopics-help"></textarea>
+                    <p id="diagnostic-subtopics-help" class="diagnostic-help">
+                        Escribe un subtema por línea. Confirma entre uno y cuatro.
+                    </p>
+
+                    <div class="diagnostic-actions">
+                        <button id="diagnostic-back" class="diagnostic-secondary" type="button">
+                            Volver
+                        </button>
+                        <button id="diagnostic-confirm" class="diagnostic-primary" type="submit">
+                            Confirmar y generar 4 preguntas
+                        </button>
+                    </div>
+                </form>
+
+                <form id="diagnostic-question-form" class="diagnostic-step hidden">
+                    <p id="diagnostic-question-progress" class="diagnostic-question-progress"></p>
+                    <p id="diagnostic-question-subtopic" class="diagnostic-subtopic"></p>
+                    <fieldset>
+                        <legend id="diagnostic-question-text"></legend>
+                        <div id="diagnostic-options" class="diagnostic-options"></div>
+                    </fieldset>
+                    <div class="diagnostic-actions">
+                        <button id="diagnostic-unknown" class="diagnostic-secondary" type="button">
+                            No lo sé
+                        </button>
+                        <button id="diagnostic-answer" class="diagnostic-primary" type="submit">
+                            Guardar respuesta
+                        </button>
+                    </div>
+                </form>
+
+                <section id="diagnostic-summary" class="diagnostic-step hidden" tabindex="-1">
+                    <h3>Diagnóstico completado</h3>
+                    <p id="diagnostic-score"></p>
+                    <div class="diagnostic-summary-grid">
+                        <div>
+                            <h4>Fortalezas</h4>
+                            <ul id="diagnostic-strengths"></ul>
+                        </div>
+                        <div>
+                            <h4>Por reforzar</h4>
+                            <ul id="diagnostic-weaknesses"></ul>
+                        </div>
+                    </div>
+                    <h4>Dominio por subtema</h4>
+                    <ul id="diagnostic-mastery" class="diagnostic-mastery"></ul>
+                    <p class="diagnostic-next">Refuerza está disponible. Su contenido se implementará en la fase 7.</p>
+                </section>
+
+                <p id="diagnostic-error" class="diagnostic-error hidden" role="alert"></p>
+            </section>
+
+            <section id="stage-placeholder" class="stage-placeholder hidden"></section>
+
             <button id="dialog-close" class="node-dialog-close" type="button">Cerrar</button>
         </div>
     </dialog>

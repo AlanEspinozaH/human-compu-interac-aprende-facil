@@ -10,6 +10,87 @@ export class LLMClient {
         this.lastMode = 'unknown';
     }
 
+    async requestJson(path, options = {}) {
+        const response = await fetch(`${this.apiBaseUrl}${path}`, {
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...(options.headers || {})
+            }
+        });
+
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.ok) {
+            throw new Error(
+                payload?.error || 'No se pudo completar la solicitud al backend.'
+            );
+        }
+        return payload;
+    }
+
+    async analyzeDiagnostic({ topic, pdfText }) {
+        const payload = await this.requestJson('/diagnostic/analyze', {
+            method: 'POST',
+            body: JSON.stringify({ topic, pdfText })
+        });
+        return payload.analysis;
+    }
+
+    async createSession({ studentId, topic, source }) {
+        const payload = await this.requestJson('/sessions', {
+            method: 'POST',
+            body: JSON.stringify({ studentId, topic, source })
+        });
+        return payload.session;
+    }
+
+    async getSession(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}`
+        );
+        return payload.session;
+    }
+
+    async updateSession(sessionId, changes) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}`,
+            {
+                method: 'PATCH',
+                body: JSON.stringify(changes)
+            }
+        );
+        return payload.session;
+    }
+
+    async getLatestSession(studentId) {
+        const payload = await this.requestJson(
+            `/sessions/latest/${encodeURIComponent(studentId)}`
+        );
+        return payload.session;
+    }
+
+    async startDiagnostic(sessionId, { subtopics, sourceText }) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/diagnostic/start`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ subtopics, sourceText })
+            }
+        );
+        return payload.session;
+    }
+
+    async answerDiagnostic(sessionId, answer) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/diagnostic/answers`,
+            {
+                method: 'POST',
+                body: JSON.stringify(answer)
+            }
+        );
+        return payload.session;
+    }
+
     async requestGeneration({
         message,
         systemPrompt = '',
@@ -17,9 +98,8 @@ export class LLMClient {
         temperature = this.temperature,
         maxOutputTokens = 512
     }) {
-        const response = await fetch(`${this.apiBaseUrl}/ai/generate`, {
+        const payload = await this.requestJson('/ai/generate', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 message,
                 systemPrompt,
@@ -29,17 +109,8 @@ export class LLMClient {
             })
         });
 
-        let payload = null;
-        try {
-            payload = await response.json();
-        } catch {
-            payload = null;
-        }
-
-        if (!response.ok || !payload?.ok || typeof payload.text !== 'string') {
-            throw new Error(
-                payload?.error || 'No se pudo obtener una respuesta del backend.'
-            );
+        if (typeof payload.text !== 'string') {
+            throw new Error('El backend no devolvió texto generado.');
         }
 
         this.lastMode = payload.mode === 'gemini' ? 'gemini' : 'local';

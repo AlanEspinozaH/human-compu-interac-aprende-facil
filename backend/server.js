@@ -8,6 +8,12 @@ import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
 import { createSessionRepository } from './repositories/sessions.js';
+import {
+    analyzeDiagnosticSource,
+    DIAGNOSTIC_QUESTION_COUNT,
+    generateDiagnosticQuestions,
+    normalizeConfirmedSubtopics
+} from './services/diagnostic.js';
 
 
 const app = express();
@@ -188,6 +194,88 @@ function validateSessionUpdate(body) {
     return { value: changes };
 }
 
+function validateDiagnosticAnalysis(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+    const pdfText = typeof body.pdfText === 'string' ? body.pdfText.trim() : '';
+    if (!topic && !pdfText) {
+        return { error: 'Escribe un tema o adjunta un PDF con texto.' };
+    }
+    if (topic.length > 300) {
+        return { error: 'El tema excede 300 caracteres.' };
+    }
+    if (pdfText.length > 12000) {
+        return { error: 'El texto extraído del PDF excede el límite permitido.' };
+    }
+
+    return { value: { topic, pdfText } };
+}
+
+function validateDiagnosticStart(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    if (!Array.isArray(body.subtopics)) {
+        return { error: 'Los subtemas confirmados son obligatorios.' };
+    }
+
+    const subtopics = normalizeConfirmedSubtopics(body.subtopics);
+    if (subtopics.length < 1 || subtopics.length > 4) {
+        return { error: 'Confirma entre uno y cuatro subtemas.' };
+    }
+
+    const sourceText = typeof body.sourceText === 'string'
+        ? body.sourceText.trim()
+        : '';
+    if (sourceText.length > 12000) {
+        return { error: 'El texto de apoyo excede el límite permitido.' };
+    }
+
+    return { value: { subtopics, sourceText } };
+}
+
+function validateDiagnosticAnswer(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+
+    const questionId = cleanRequiredString(body.questionId, 100);
+    const unknown = body.unknown === true;
+    const selectedIndex = body.selectedIndex;
+    if (!questionId) return { error: 'questionId es obligatorio.' };
+    if (!unknown && !Number.isInteger(selectedIndex)) {
+        return { error: 'Selecciona una respuesta o indica “No lo sé”.' };
+    }
+
+    return {
+        value: {
+            questionId,
+            unknown,
+            selectedIndex: unknown ? null : selectedIndex
+        }
+    };
+}
+
+app.post('/api/diagnostic/analyze', async (req, res) => {
+    const validation = validateDiagnosticAnalysis(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const analysis = await analyzeDiagnosticSource(validation.value);
+        return res.json({ ok: true, analysis });
+    } catch {
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo analizar la fuente de diagnóstico.'
+        });
+    }
+});
+
 app.post('/api/sessions', (req, res) => {
     const validation = validateCreateSession(req.body);
     if (validation.error) {
@@ -204,6 +292,15 @@ app.post('/api/sessions', (req, res) => {
             error: 'No se pudo crear la sesión.'
         });
     }
+});
+
+app.get('/api/sessions/latest/:studentId', (req, res) => {
+    const studentId = cleanRequiredString(req.params.studentId, 100);
+    if (!studentId) {
+        return res.status(400).json({ ok: false, error: 'studentId no válido.' });
+    }
+    const session = sessionRepository.getLatestByStudent(studentId);
+    return res.json({ ok: true, session });
 });
 
 app.get('/api/sessions/:sessionId', (req, res) => {
@@ -235,6 +332,74 @@ app.patch('/api/sessions/:sessionId', (req, res) => {
             ok: false,
             error: 'No se pudo actualizar la sesión.'
         });
+    }
+});
+
+app.post('/api/sessions/:sessionId/diagnostic/start', async (req, res) => {
+    const validation = validateDiagnosticStart(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    const existing = sessionRepository.getById(req.params.sessionId);
+    if (!existing) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    if (existing.status !== 'diagnostic_pending') {
+        return res.status(409).json({
+            ok: false,
+            error: 'El diagnóstico de esta sesión ya fue iniciado.'
+        });
+    }
+
+    try {
+        const generated = await generateDiagnosticQuestions({
+            topic: existing.topic,
+            subtopics: validation.value.subtopics,
+            sourceText: validation.value.sourceText
+        });
+        if (generated.questions.length !== DIAGNOSTIC_QUESTION_COUNT) {
+            throw new Error('La generación no produjo cuatro preguntas.');
+        }
+
+        const session = sessionRepository.startDiagnostic(
+            req.params.sessionId,
+            {
+                subtopics: validation.value.subtopics,
+                questions: generated.questions,
+                generationMode: generated.mode
+            }
+        );
+        return res.status(201).json({ ok: true, session });
+    } catch (error) {
+        console.error('Fallo controlado al iniciar Diagnostica.', {
+            reason: error.message
+        });
+        return res.status(400).json({
+            ok: false,
+            error: 'No se pudo iniciar el diagnóstico.'
+        });
+    }
+});
+
+app.post('/api/sessions/:sessionId/diagnostic/answers', (req, res) => {
+    const validation = validateDiagnosticAnswer(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const session = sessionRepository.answerDiagnostic(
+            req.params.sessionId,
+            validation.value.questionId,
+            validation.value
+        );
+        if (!session) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.json({ ok: true, session });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
     }
 });
 

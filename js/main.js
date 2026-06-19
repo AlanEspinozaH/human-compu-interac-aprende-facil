@@ -36,6 +36,7 @@ const CONFIG = {
 
 const API_BASE_URL = 'http://localhost:3001/api';
 const STUDENT_ID = 'demo-student';
+const ACTIVE_SESSION_KEY = 'aprende_facil_active_session_v1';
 
 const PRIMARY_NODES = [
     {
@@ -169,6 +170,10 @@ class LearningConstellationsApp {
         this.voiceProfiles = [];
         this.progress = this.createEmptyProgress();
         this.currentPdfText = '';
+        this.currentPdfMetadata = null;
+        this.currentSession = null;
+        this.detectedAnalysis = null;
+        this.diagnosticBusy = false;
         this.dialogTrigger = null;
 
         this.init();
@@ -179,7 +184,9 @@ class LearningConstellationsApp {
         this.loadData();
         this.setupInteraction();
         this.setupUI();
+        this.applySessionState();
         this.constellation.start();
+        this.restoreSession();
     }
 
     async loadProgressFromApi() {
@@ -385,10 +392,11 @@ class LearningConstellationsApp {
         document.getElementById('dialog-node-title').textContent = data.nombre;
         document.getElementById('dialog-node-description').textContent = data.descripcion;
         document.getElementById('dialog-node-state').textContent = `Estado: ${data.estado}`;
+        this.renderNodeDialog(data);
 
         this.constellation.focusCameraOnNode(node);
         if (!dialog.open) dialog.showModal();
-        document.getElementById('dialog-close').focus();
+        this.focusDialogContent(data.id);
     }
 
     deselectNode() {
@@ -409,6 +417,22 @@ class LearningConstellationsApp {
             });
         });
 
+        document.getElementById('diagnostic-source-form')
+            .addEventListener('submit', event => this.handleDiagnosticAnalyze(event));
+        document.getElementById('diagnostic-pdf')
+            .addEventListener('change', event => this.handleDiagnosticPdfUpload(event));
+        document.getElementById('diagnostic-confirm-form')
+            .addEventListener('submit', event => this.handleDiagnosticConfirm(event));
+        document.getElementById('diagnostic-back').addEventListener('click', () => {
+            this.showDiagnosticSection('diagnostic-source-form');
+            document.getElementById('diagnostic-topic').focus();
+        });
+        document.getElementById('diagnostic-question-form')
+            .addEventListener('submit', event => this.handleDiagnosticAnswer(event, false));
+        document.getElementById('diagnostic-unknown').addEventListener('click', event => {
+            this.handleDiagnosticAnswer(event, true);
+        });
+
         const dialog = document.getElementById('node-dialog');
         document.getElementById('dialog-close').addEventListener('click', () => {
             dialog.close();
@@ -418,6 +442,479 @@ class LearningConstellationsApp {
             const trigger = this.dialogTrigger;
             this.dialogTrigger = null;
             if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        });
+    }
+
+    async restoreSession() {
+        const storedSessionId = localStorage.getItem(ACTIVE_SESSION_KEY);
+
+        try {
+            let session = null;
+            if (storedSessionId) {
+                try {
+                    session = await this.llm.getSession(storedSessionId);
+                } catch {
+                    localStorage.removeItem(ACTIVE_SESSION_KEY);
+                }
+            }
+            if (!session) {
+                session = await this.llm.getLatestSession(STUDENT_ID);
+            }
+            if (session) this.setCurrentSession(session);
+        } catch (error) {
+            console.warn('No se pudo restaurar la sesión estructurada:', error);
+        }
+    }
+
+    setCurrentSession(session) {
+        this.currentSession = session;
+        if (session?.id) {
+            localStorage.setItem(ACTIVE_SESSION_KEY, session.id);
+        }
+        this.applySessionState();
+
+        if (this.selectedNode?.userData?.id === 'diagnostic') {
+            this.renderDiagnosticWorkflow();
+        }
+    }
+
+    getStage(stageId) {
+        return this.currentSession?.stages?.find(stage => stage.id === stageId)
+            || {
+                id: stageId,
+                status: stageId === 'diagnostic' ? 'available' : 'locked',
+                progress: {}
+            };
+    }
+
+    getStageLabel(status) {
+        return {
+            locked: 'Bloqueado',
+            available: 'Disponible',
+            in_progress: 'En progreso',
+            completed: 'Completado'
+        }[status] || 'Bloqueado';
+    }
+
+    applySessionState() {
+        for (const nodeId of PRIMARY_NODE_IDS) {
+            const stage = this.getStage(nodeId);
+            const node = this.constellation.findNodeById(nodeId);
+            const button = document.querySelector(`[data-node-id="${nodeId}"]`);
+            const label = this.getStageLabel(stage.status);
+            const locked = stage.status === 'locked';
+
+            if (node && (
+                node.userData.estado !== label ||
+                node.userData.locked !== locked
+            )) {
+                this.constellation.updateNodeMetadata(node, {
+                    estado: label,
+                    locked
+                });
+            }
+
+            if (button) {
+                button.setAttribute('aria-disabled', String(locked));
+                button.querySelector('.stage-button-state').textContent = label;
+            }
+        }
+
+        if (this.selectedNode) {
+            const data = this.selectedNode.userData;
+            const dialog = document.getElementById('node-dialog');
+            dialog.classList.toggle('is-locked', data.locked);
+            document.getElementById('dialog-node-state').textContent =
+                `Estado: ${data.estado}`;
+        }
+
+        this.updateAllNodeStates();
+    }
+
+    renderNodeDialog(data) {
+        document.getElementById('diagnostic-workflow').classList.add('hidden');
+        const placeholder = document.getElementById('stage-placeholder');
+        placeholder.classList.add('hidden');
+        placeholder.textContent = '';
+
+        if (data.id === 'diagnostic') {
+            document.getElementById('diagnostic-workflow').classList.remove('hidden');
+            this.renderDiagnosticWorkflow();
+            return;
+        }
+
+        placeholder.classList.remove('hidden');
+        if (data.id === 'reinforcement' && !data.locked) {
+            placeholder.textContent =
+                'Refuerza ya está disponible. Su contenido adaptativo se implementará en la fase 7.';
+        } else if (data.id === 'assessment') {
+            placeholder.textContent =
+                'Demuestra permanece bloqueado hasta completar Refuerza. No se puede omitir esa etapa.';
+        } else {
+            placeholder.textContent =
+                'Completa Diagnostica para desbloquear esta etapa.';
+        }
+    }
+
+    focusDialogContent(nodeId) {
+        requestAnimationFrame(() => {
+            if (nodeId !== 'diagnostic') {
+                document.getElementById('dialog-close').focus();
+                return;
+            }
+
+            const section = [
+                'diagnostic-source-form',
+                'diagnostic-confirm-form',
+                'diagnostic-question-form',
+                'diagnostic-summary'
+            ].map(id => document.getElementById(id))
+                .find(element => !element.classList.contains('hidden'));
+
+            const target = section?.querySelector(
+                'input:not([disabled]), textarea:not([disabled]), button:not([disabled])'
+            ) || section;
+            target?.focus();
+        });
+    }
+
+    showDiagnosticSection(sectionId) {
+        [
+            'diagnostic-source-form',
+            'diagnostic-confirm-form',
+            'diagnostic-question-form',
+            'diagnostic-summary'
+        ].forEach(id => {
+            document.getElementById(id).classList.toggle('hidden', id !== sectionId);
+        });
+        this.clearDiagnosticError();
+    }
+
+    renderDiagnosticWorkflow() {
+        const diagnosticStage = this.getStage('diagnostic');
+        if (diagnosticStage.status === 'completed') {
+            this.renderDiagnosticSummary();
+            return;
+        }
+
+        if (this.currentSession?.status === 'diagnostic_in_progress') {
+            this.renderDiagnosticQuestion();
+            return;
+        }
+
+        if (this.detectedAnalysis) {
+            this.showDiagnosticSection('diagnostic-confirm-form');
+            return;
+        }
+
+        this.showDiagnosticSection('diagnostic-source-form');
+        if (this.currentSession?.status === 'diagnostic_pending') {
+            document.getElementById('diagnostic-topic').value =
+                this.currentSession.topic || '';
+        }
+    }
+
+    clearDiagnosticError() {
+        const error = document.getElementById('diagnostic-error');
+        error.textContent = '';
+        error.classList.add('hidden');
+    }
+
+    showDiagnosticError(message) {
+        const error = document.getElementById('diagnostic-error');
+        error.textContent = message;
+        error.classList.remove('hidden');
+    }
+
+    setDiagnosticBusy(busy) {
+        this.diagnosticBusy = busy;
+        [
+            'diagnostic-analyze',
+            'diagnostic-confirm',
+            'diagnostic-answer',
+            'diagnostic-unknown'
+        ].forEach(id => {
+            document.getElementById(id).disabled = busy;
+        });
+    }
+
+    async handleDiagnosticPdfUpload(event) {
+        const file = event.target.files?.[0];
+        const status = document.getElementById('diagnostic-pdf-status');
+        this.currentPdfText = '';
+        this.currentPdfMetadata = null;
+
+        if (!file) {
+            status.textContent =
+                'Se extraerá texto en el navegador. El archivo completo no se guardará.';
+            return;
+        }
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+            event.target.value = '';
+            status.textContent = 'Archivo no válido. Selecciona un PDF.';
+            return;
+        }
+        if (file.size > 20_000_000) {
+            event.target.value = '';
+            status.textContent = 'El PDF excede el límite de 20 MB.';
+            return;
+        }
+
+        status.textContent = 'Extrayendo texto del PDF...';
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            const hash = await this.hashArrayBuffer(arrayBuffer);
+            const pdf = await pdfjsLib.getDocument({
+                data: arrayBuffer.slice(0)
+            }).promise;
+            const pages = [];
+
+            for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+                const page = await pdf.getPage(pageNumber);
+                const content = await page.getTextContent();
+                const text = content.items
+                    .map(item => item.str)
+                    .join(' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                if (text) pages.push(`Página ${pageNumber}: ${text}`);
+            }
+
+            const extracted = pages.join('\n\n').trim();
+            if (!extracted) {
+                status.textContent =
+                    'No se encontró texto seleccionable. Usa un PDF que no sea sólo una imagen.';
+                return;
+            }
+
+            this.currentPdfText = extracted.slice(0, 12000);
+            this.currentPdfMetadata = {
+                type: 'pdf',
+                name: file.name,
+                size: file.size,
+                hash
+            };
+            status.textContent =
+                `PDF listo: ${pdf.numPages} página(s). Sólo se guardarán metadatos y resultados derivados.`;
+        } catch (error) {
+            console.error('No se pudo extraer el PDF:', error);
+            status.textContent = 'No se pudo leer el PDF seleccionado.';
+        }
+    }
+
+    async hashArrayBuffer(arrayBuffer) {
+        if (!crypto?.subtle) return null;
+        const digest = await crypto.subtle.digest('SHA-256', arrayBuffer.slice(0));
+        return [...new Uint8Array(digest)]
+            .map(byte => byte.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    async handleDiagnosticAnalyze(event) {
+        event.preventDefault();
+        if (this.diagnosticBusy) return;
+
+        const topic = document.getElementById('diagnostic-topic').value.trim();
+        if (!topic && !this.currentPdfText) {
+            this.showDiagnosticError('Escribe un tema o adjunta un PDF con texto.');
+            return;
+        }
+
+        this.clearDiagnosticError();
+        this.setDiagnosticBusy(true);
+        try {
+            this.detectedAnalysis = await this.llm.analyzeDiagnostic({
+                topic,
+                pdfText: this.currentPdfText
+            });
+            document.getElementById('diagnostic-confirmed-topic').value =
+                this.detectedAnalysis.topic;
+            document.getElementById('diagnostic-subtopics').value =
+                this.detectedAnalysis.subtopics.map(item => item.name).join('\n');
+            this.showDiagnosticSection('diagnostic-confirm-form');
+            document.getElementById('diagnostic-confirmed-topic').focus();
+        } catch (error) {
+            this.showDiagnosticError(error.message);
+        } finally {
+            this.setDiagnosticBusy(false);
+        }
+    }
+
+    getConfirmedSubtopics() {
+        const names = document.getElementById('diagnostic-subtopics').value
+            .split('\n')
+            .map(value => value.trim())
+            .filter(Boolean);
+        const uniqueNames = [...new Set(names)];
+        if (uniqueNames.length < 1 || uniqueNames.length > 4) {
+            throw new Error('Confirma entre uno y cuatro subtemas, uno por línea.');
+        }
+        return uniqueNames.map(name => ({ name }));
+    }
+
+    async handleDiagnosticConfirm(event) {
+        event.preventDefault();
+        if (this.diagnosticBusy) return;
+
+        const topic = document.getElementById('diagnostic-confirmed-topic')
+            .value.trim();
+        if (!topic) {
+            this.showDiagnosticError('Confirma el tema antes de continuar.');
+            return;
+        }
+
+        let subtopics;
+        try {
+            subtopics = this.getConfirmedSubtopics();
+        } catch (error) {
+            this.showDiagnosticError(error.message);
+            return;
+        }
+
+        this.clearDiagnosticError();
+        this.setDiagnosticBusy(true);
+        try {
+            const sourceMetadata = this.currentPdfMetadata || { type: 'text' };
+            let session = this.currentSession;
+            if (!session || session.status !== 'diagnostic_pending') {
+                session = await this.llm.createSession({
+                    studentId: STUDENT_ID,
+                    topic,
+                    source: sourceMetadata
+                });
+            } else if (
+                session.topic !== topic ||
+                JSON.stringify(session.source) !== JSON.stringify(sourceMetadata)
+            ) {
+                session = await this.llm.updateSession(session.id, {
+                    topic,
+                    source: sourceMetadata
+                });
+            }
+
+            this.setCurrentSession(session);
+            session = await this.llm.startDiagnostic(session.id, {
+                subtopics,
+                sourceText: this.currentPdfText
+            });
+            this.detectedAnalysis = null;
+            this.setCurrentSession(session);
+            this.renderDiagnosticQuestion();
+            this.focusDialogContent('diagnostic');
+        } catch (error) {
+            this.showDiagnosticError(error.message);
+        } finally {
+            this.setDiagnosticBusy(false);
+        }
+    }
+
+    getCurrentDiagnosticQuestion() {
+        return this.currentSession?.diagnostic?.questions
+            ?.find(question => !question.answer) || null;
+    }
+
+    renderDiagnosticQuestion() {
+        const question = this.getCurrentDiagnosticQuestion();
+        if (!question) {
+            if (this.getStage('diagnostic').status === 'completed') {
+                this.renderDiagnosticSummary();
+            }
+            return;
+        }
+
+        this.showDiagnosticSection('diagnostic-question-form');
+        const answered = this.currentSession.diagnostic.questions
+            .filter(item => item.answer).length;
+        document.getElementById('diagnostic-question-progress').textContent =
+            `Pregunta ${answered + 1} de 4`;
+        document.getElementById('diagnostic-question-subtopic').textContent =
+            `Subtema: ${question.subtopicName}`;
+        document.getElementById('diagnostic-question-text').textContent =
+            question.text;
+
+        const options = document.getElementById('diagnostic-options');
+        options.innerHTML = '';
+        question.options.forEach((option, index) => {
+            const label = document.createElement('label');
+            label.className = 'diagnostic-option';
+
+            const input = document.createElement('input');
+            input.type = 'radio';
+            input.name = 'diagnostic-option';
+            input.value = String(index);
+
+            const text = document.createElement('span');
+            text.textContent = option;
+            label.append(input, text);
+            options.appendChild(label);
+        });
+    }
+
+    async handleDiagnosticAnswer(event, unknown) {
+        event.preventDefault();
+        if (this.diagnosticBusy) return;
+
+        const question = this.getCurrentDiagnosticQuestion();
+        if (!question) return;
+
+        const selected = document.querySelector(
+            'input[name="diagnostic-option"]:checked'
+        );
+        if (!unknown && !selected) {
+            this.showDiagnosticError('Selecciona una respuesta o usa “No lo sé”.');
+            return;
+        }
+
+        this.clearDiagnosticError();
+        this.setDiagnosticBusy(true);
+        try {
+            const session = await this.llm.answerDiagnostic(
+                this.currentSession.id,
+                {
+                    questionId: question.id,
+                    selectedIndex: unknown ? null : Number(selected.value),
+                    unknown
+                }
+            );
+            this.setCurrentSession(session);
+            this.renderDiagnosticWorkflow();
+            this.focusDialogContent('diagnostic');
+        } catch (error) {
+            this.showDiagnosticError(error.message);
+        } finally {
+            this.setDiagnosticBusy(false);
+        }
+    }
+
+    renderDiagnosticSummary() {
+        this.showDiagnosticSection('diagnostic-summary');
+        const diagnostic = this.currentSession?.diagnostic;
+        const profile = diagnostic?.profile || {
+            strengths: [],
+            weaknesses: [],
+            masteryBySubtopic: []
+        };
+        document.getElementById('diagnostic-score').textContent =
+            `Resultado diagnóstico: ${Math.round(diagnostic?.score || 0)} %.`;
+        this.renderTextList('diagnostic-strengths', profile.strengths, 'Sin fortalezas registradas.');
+        this.renderTextList('diagnostic-weaknesses', profile.weaknesses, 'Sin debilidades registradas.');
+        this.renderTextList(
+            'diagnostic-mastery',
+            profile.masteryBySubtopic.map(item =>
+                `${item.name}: ${Math.round(Number(item.masteryScore) * 100)} % · ${item.classification === 'strength' ? 'fortaleza' : 'por reforzar'}`
+            ),
+            'No hay dominio registrado.'
+        );
+    }
+
+    renderTextList(elementId, values, emptyText) {
+        const list = document.getElementById(elementId);
+        list.innerHTML = '';
+        const items = values.length ? values : [emptyText];
+        items.forEach(value => {
+            const item = document.createElement('li');
+            item.textContent = value;
+            list.appendChild(item);
         });
     }
 
@@ -646,14 +1143,15 @@ class LearningConstellationsApp {
     }
 
     updateAllNodeStates() {
+        if (!this.constellation) return;
         this.constellation.forEachNode(node => this.updateNodeStateVisual(node));
     }
 
     updateNodeStateVisual(node) {
-        const data = node.userData;
+        const stage = this.getStage(node.userData.id);
         this.constellation.updateNodeStateVisual(node, {
-            completed: Boolean(this.progress.completed[data.id]),
-            current: this.isNextSuggestedNode(data.id)
+            completed: stage.status === 'completed',
+            current: stage.status === 'available' || stage.status === 'in_progress'
         });
     }
 
