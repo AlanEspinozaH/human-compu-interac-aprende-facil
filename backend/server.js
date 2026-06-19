@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
@@ -6,6 +6,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
+import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
 
 
 const app = express();
@@ -14,11 +15,16 @@ const PORT = 3001;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+dotenv.config({
+    path: path.join(__dirname, '.env'),
+    quiet: true
+});
+
 const audioCacheDir = path.join(__dirname, 'audio-cache');
 fs.mkdirSync(audioCacheDir, { recursive: true });
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '64kb' }));
 app.use('/audio-cache', express.static(audioCacheDir));
 
 function ensureStudent(studentId) {
@@ -128,6 +134,124 @@ app.get('/api/voice-profiles', (req, res) => {
     `).all();
 
     res.json(profiles);
+});
+
+const AI_LIMITS = {
+    message: 6000,
+    systemPrompt: 10000,
+    historyItems: 20,
+    historyText: 4000,
+    historyTotal: 24000,
+    maxOutputTokens: 1024
+};
+
+function validateAiRequest(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo de la solicitud debe ser un objeto JSON.' };
+    }
+
+    const message = typeof body.message === 'string'
+        ? body.message.trim()
+        : '';
+    const systemPrompt = typeof body.systemPrompt === 'string'
+        ? body.systemPrompt.trim()
+        : '';
+
+    if (!message) {
+        return { error: 'El mensaje es obligatorio.' };
+    }
+    if (message.length > AI_LIMITS.message) {
+        return { error: `El mensaje excede ${AI_LIMITS.message} caracteres.` };
+    }
+    if (systemPrompt.length > AI_LIMITS.systemPrompt) {
+        return { error: `El contexto excede ${AI_LIMITS.systemPrompt} caracteres.` };
+    }
+
+    const rawHistory = body.history ?? [];
+    if (!Array.isArray(rawHistory) || rawHistory.length > AI_LIMITS.historyItems) {
+        return { error: 'El historial de conversación no es válido.' };
+    }
+
+    let historyTotal = 0;
+    const history = [];
+    for (const item of rawHistory) {
+        const role = item?.role;
+        const text = typeof item?.text === 'string' ? item.text.trim() : '';
+
+        if (!['user', 'model'].includes(role) || !text) {
+            return { error: 'El historial de conversación no es válido.' };
+        }
+        if (text.length > AI_LIMITS.historyText) {
+            return { error: 'Un mensaje del historial excede el límite permitido.' };
+        }
+
+        historyTotal += text.length;
+        history.push({ role, text });
+    }
+
+    if (historyTotal > AI_LIMITS.historyTotal) {
+        return { error: 'El historial excede el límite total permitido.' };
+    }
+
+    const temperature = body.temperature === undefined
+        ? 0.5
+        : Number(body.temperature);
+    if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+        return { error: 'La temperatura debe estar entre 0 y 2.' };
+    }
+
+    const maxOutputTokens = body.maxOutputTokens === undefined
+        ? 512
+        : Number(body.maxOutputTokens);
+    if (!Number.isInteger(maxOutputTokens) ||
+        maxOutputTokens < 1 ||
+        maxOutputTokens > AI_LIMITS.maxOutputTokens) {
+        return { error: `maxOutputTokens debe estar entre 1 y ${AI_LIMITS.maxOutputTokens}.` };
+    }
+
+    return {
+        value: {
+            message,
+            systemPrompt,
+            history,
+            temperature,
+            maxOutputTokens
+        }
+    };
+}
+
+app.get('/api/ai/status', (req, res) => {
+    res.json({
+        ok: true,
+        configured: isGeminiConfigured()
+    });
+});
+
+app.post('/api/ai/generate', async (req, res) => {
+    const validation = validateAiRequest(req.body);
+
+    if (validation.error) {
+        return res.status(400).json({
+            ok: false,
+            error: validation.error
+        });
+    }
+
+    try {
+        const result = await generateWithGemini(validation.value);
+
+        return res.json({
+            ok: true,
+            mode: result.mode,
+            text: result.text
+        });
+    } catch {
+        console.error('Fallo interno controlado en /api/ai/generate.');
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo procesar la solicitud de generación.'
+        });
+    }
 });
 
 function cleanTextForTts(text) {
@@ -322,6 +446,24 @@ app.post('/api/tts', async (req, res) => {
             error: error.message
         });
     }
+});
+
+app.use((error, req, res, next) => {
+    if (error?.type === 'entity.too.large') {
+        return res.status(413).json({
+            ok: false,
+            error: 'La solicitud excede el tamaño permitido.'
+        });
+    }
+
+    if (error instanceof SyntaxError && 'body' in error) {
+        return res.status(400).json({
+            ok: false,
+            error: 'El cuerpo JSON no es válido.'
+        });
+    }
+
+    return next(error);
 });
 
 app.listen(PORT, () => {

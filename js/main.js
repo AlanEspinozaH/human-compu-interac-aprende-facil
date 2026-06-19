@@ -79,7 +79,7 @@ const SUBJECT_QUIZZES = {
             options: [
                 'La pendiente de una recta tangente y la tasa de cambio',
                 'El diseño visual de la plataforma',
-                'La configuración de una API key',
+                'La configuración del servidor de IA',
                 'La diferencia entre frontend y backend'
             ],
             correctIndex: 0,
@@ -151,14 +151,14 @@ const SUBJECT_QUIZZES = {
 
 class LearningConstellationsApp {
     constructor() {
-        this.apiKey = null;
-        this.llm = null;
+        this.llm = new LLMClient(API_BASE_URL);
         this.currentAgent = null;
         this.constellation = null;
         this.currentView = 'line';
         this.showAllConnections = false;
         this.selectedNode = null;
         this.currentTemperature = 0.5;
+        this.llm.setTemperature(this.currentTemperature);
         this.lastAgentResponse = '';
         this.isListening = false;
         this.currentVoiceProfile = 'tutor';
@@ -296,43 +296,6 @@ class LearningConstellationsApp {
         this.saveProgress();
         this.updateProgressUI();
         this.updateAllNodeStates();
-    }
-
-    showApiKeyModal() {
-        const modal = document.getElementById('api-key-modal');
-        const saveBtn = document.getElementById('btn-save-key');
-        const skipBtn = document.getElementById('btn-skip-key');
-        const input = document.getElementById('api-key-input');
-
-        const savedKey = localStorage.getItem('gemini_api_key');
-        if (savedKey) {
-            this.apiKey = savedKey;
-            this.llm = new LLMClient(this.apiKey);
-            this.llm.setTemperature(this.currentTemperature);
-            modal.classList.add('hidden');
-            return;
-        }
-
-        modal.classList.remove('hidden');
-
-        saveBtn.addEventListener('click', () => {
-            const key = input.value.trim();
-            if (!key) {
-                input.style.borderColor = '#e74c3c';
-                return;
-            }
-            this.apiKey = key;
-            this.llm = new LLMClient(this.apiKey);
-            this.llm.setTemperature(this.currentTemperature);
-            localStorage.setItem('gemini_api_key', key);
-            modal.classList.add('hidden');
-        });
-
-        skipBtn.addEventListener('click', () => {
-            this.apiKey = null;
-            this.llm = new LLMClient('');
-            modal.classList.add('hidden');
-        });
     }
 
     setupScene() {
@@ -710,12 +673,12 @@ class LearningConstellationsApp {
         avatar.src = agentData.avatar;
         avatar.alt = agentData.agente;
         name.textContent = `${agentData.agente} · ${agentData.nombre}`;
-        status.textContent = this.apiKey ? 'Gemini activo' : 'Modo local simulado';
-        status.className = this.apiKey ? 'status-online' : 'status-local';
+        status.textContent = 'IA mediante backend';
+        status.className = 'status-online';
         messages.innerHTML = '';
 
         this.addMessage('system', `Nodo: <strong>${this.escapeHtml(agentData.nombre)}</strong>. ${this.escapeHtml(agentData.resumen)}`);
-        this.addMessage('character', `Hola, soy ${agentData.agente}. Puedes hacerme una pregunta. ${this.apiKey ? 'Usaré Gemini.' : 'Como no hay API key, responderé en modo local simulado.'}`);
+        this.addMessage('character', `Hola, soy ${agentData.agente}. Puedes hacerme una pregunta. El backend elegirá Gemini o el modo local disponible.`);
 
         temperatureSelect.value = String(this.currentTemperature);
         chatPanel.classList.remove('hidden');
@@ -850,12 +813,20 @@ class LearningConstellationsApp {
         this.addMessage('loading', 'Escribiendo...');
 
         try {
-            let response;
-            if (this.apiKey && this.llm) {
-                const systemPrompt = this.buildVuiSystemPrompt(this.currentAgent.prompt_personaje);
-                response = await this.llm.chat(text, systemPrompt, this.currentTemperature);
-            } else {
-                response = await this.localChatFallback(text, this.currentAgent);
+            const systemPrompt = this.buildVuiSystemPrompt(
+                this.currentAgent.prompt_personaje
+            );
+            const response = await this.llm.chat(
+                text,
+                systemPrompt,
+                this.currentTemperature
+            );
+
+            if (this.llm.getLastMode() === 'local') {
+                this.addMessage(
+                    'system',
+                    'Gemini no está disponible; el backend respondió en modo local.'
+                );
             }
             document.querySelector('#chat-messages .loading')?.remove();
             this.lastAgentResponse = response;
@@ -883,7 +854,7 @@ class LearningConstellationsApp {
 
     async localChatFallback(userText, agentData, apiFailed = false) {
         await new Promise(resolve => setTimeout(resolve, 450));
-        const prefix = apiFailed ? 'Respuesta local por falla/cuota de API. ' : 'Respuesta local simulada. ';
+        const prefix = apiFailed ? 'Respuesta local por falla del backend. ' : 'Respuesta local simulada. ';
         const lower = userText.toLowerCase();
 
         if (lower.includes('voz') || lower.includes('dict') || lower.includes('leer')) {
@@ -1018,11 +989,7 @@ ${this.currentPdfText}
     try {
         let result;
 
-        if (this.llm && this.apiKey) {
-            result = await this.llm.chatOneShot(userPrompt, systemPrompt, 0.3);
-        } else {
-            result = this.localPdfFallback(mode);
-        }
+        result = await this.llm.chatOneShot(userPrompt, systemPrompt, 0.3);
 
         preview.value = result;
         status.textContent = mode === 'summary'
@@ -1061,11 +1028,6 @@ ${this.currentPdfText}
     
 
     async runTemperatureExperiment(agentId = 'aprendizaje-adaptativo') {
-        if (!this.llm || !this.apiKey) {
-            alert('Primero configura la API key de Gemini. Evita ejecutar esto muchas veces porque consume cuota.');
-            return [];
-        }
-
         const agent = learningData.events.find(event => event.id === agentId);
         if (!agent) {
             console.error(`No se encontró el agente con id: ${agentId}`);
