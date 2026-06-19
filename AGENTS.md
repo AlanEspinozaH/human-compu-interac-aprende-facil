@@ -169,11 +169,53 @@ Los flashcards deben guardar:
 
 ## Validaciones mínimas
 
-Para los archivos JavaScript modificados:
+Para los archivos JavaScript del frontend modificados:
 
 ```bash
-node --check js/main.js
-node --check js/data.js
-node --check js/llm-client.js
+node --input-type=module --check < js/main.js
+node --input-type=module --check < js/data.js
+node --input-type=module --check < js/llm-client.js
+```
+
+Para los archivos JavaScript del backend modificados:
+
+```bash
 node --check backend/server.js
 node --check backend/db.js
+```
+
+Ejecutar únicamente los comandos correspondientes a los archivos modificados.
+
+Para instalar y ejecutar el backend:
+
+```bash
+npm --prefix backend install
+npm --prefix backend run dev
+```
+
+Al levantar el backend:
+
+* realizar una comprobación básica;
+* no eliminar ni sobrescribir la base existente;
+* detener el servidor al finalizar la prueba.
+
+Cuando se modifique la interfaz:
+
+* comprobar que la página carga sin errores en consola;
+* comprobar selección mediante mouse;
+* comprobar selección mediante teclado;
+* comprobar apertura y cierre del dialog;
+* comprobar restauración del foco;
+* comprobar diseño en escritorio y viewport móvil.
+
+## Definición de terminado
+
+Una fase está terminada únicamente cuando:
+
+* cumple sus criterios de aceptación;
+* no introduce secretos en el frontend;
+* mantiene el backend anterior salvo cambios solicitados;
+* conserva los datos existentes;
+* pasa las verificaciones aplicables;
+* el diff no contiene cambios ajenos al alcance;
+* se documentan las limitaciones pendientes.

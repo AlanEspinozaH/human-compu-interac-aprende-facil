@@ -128,3 +128,133 @@ Cada fase debe terminar con:
 - prueba manual relevante;
 - lista de limitaciones;
 - aprobación antes de continuar.
+
+
+## Fases inmediatas
+
+### Fase 1 — Separar la lógica de Three.js
+
+#### Objetivo
+
+Extraer la administración de la escena 3D desde `js/main.js` hacia un módulo
+independiente, sin modificar todavía el aspecto ni el comportamiento de la
+aplicación.
+
+#### Archivos previstos
+
+* `js/main.js`
+* `js/scene/constellation.js`
+
+Codex debe justificar cualquier archivo adicional antes de modificarlo.
+
+#### Incluye
+
+* escena;
+* cámara;
+* renderer;
+* OrbitControls;
+* iluminación;
+* fondo estelar;
+* raycasting;
+* manejo de resize;
+* loop de animación;
+* funciones necesarias para crear, seleccionar y actualizar nodos.
+
+#### No incluye
+
+* reemplazo de los nodos actuales;
+* dialogs;
+* Diagnóstico;
+* Refuerza;
+* Demuestra;
+* cambios en Gemini;
+* cambios en PDF;
+* cambios en el backend;
+* cambios en SQLite;
+* migraciones;
+* dependencias nuevas.
+
+#### Criterios de aceptación
+
+* la aplicación conserva temporalmente su apariencia actual;
+* la interacción existente continúa funcionando;
+* la escena se inicializa desde el módulo nuevo;
+* existe un solo loop de animación;
+* no se duplican event listeners;
+* no aparecen errores nuevos en consola;
+* `backend/` permanece intacto.
+
+---
+
+### Fase 2 — Tres nodos y dialog accesible
+
+#### Objetivo
+
+Reemplazar la navegación actual por tres nodos principales:
+
+1. Diagnóstico.
+2. Refuerza.
+3. Demuestra.
+
+Los identificadores internos serán:
+
+* `diagnostic`
+* `reinforcement`
+* `assessment`
+
+#### Disposición
+
+Los nodos se mostrarán horizontalmente:
+
+`Diagnóstico → Refuerza → Demuestra`
+
+Colores:
+
+* Diagnóstico: ámbar;
+* Refuerza: azul;
+* Demuestra: verde.
+
+#### Incluye
+
+* tres nodos principales;
+* esfera, halo y etiqueta;
+* conexiones entre los nodos;
+* selección mediante raycasting;
+* estado bloqueado para Refuerza y Demuestra;
+* un único `<dialog>` provisional;
+* encabezado y borde del dialog con el color del nodo;
+* alternativa DOM navegable mediante teclado;
+* cierre con Escape;
+* restauración del foco al elemento que abrió el dialog;
+* indicación textual del estado además del color.
+
+#### Elementos que deben retirarse de la pantalla principal
+
+* vista línea;
+* vista espiral;
+* filtro de categorías;
+* búsqueda de nodos;
+* leyenda correspondiente a los nodos antiguos.
+
+#### No incluye
+
+* integración nueva con Gemini;
+* PDF dentro de Diagnóstico;
+* preguntas diagnósticas;
+* teoría personalizada;
+* flashcards;
+* ejercicios;
+* evaluación final;
+* persistencia nueva;
+* modificaciones funcionales del backend.
+
+#### Criterios de aceptación
+
+* únicamente se muestran los tres nodos principales;
+* Diagnóstico puede seleccionarse mediante mouse y teclado;
+* Refuerza y Demuestra comunican que están bloqueados;
+* el dialog abre, cierra y restaura correctamente el foco;
+* los paneles conservan el color correspondiente al nodo;
+* no aparecen errores nuevos en consola;
+* no se añaden dependencias;
+* el backend permanece sin cambios funcionales.
