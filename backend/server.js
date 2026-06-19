@@ -7,10 +7,12 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
+import { createSessionRepository } from './repositories/sessions.js';
 
 
 const app = express();
 const PORT = 3001;
+const sessionRepository = createSessionRepository(db);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,6 +28,223 @@ fs.mkdirSync(audioCacheDir, { recursive: true });
 app.use(cors());
 app.use(express.json({ limit: '64kb' }));
 app.use('/audio-cache', express.static(audioCacheDir));
+
+const SESSION_STATUSES = new Set([
+    'diagnostic_pending',
+    'diagnostic_in_progress',
+    'reinforcement_available',
+    'reinforcement_in_progress',
+    'assessment_available',
+    'assessment_in_progress',
+    'reinforcement_required',
+    'completed'
+]);
+const STAGE_IDS = new Set(['diagnostic', 'reinforcement', 'assessment']);
+const STAGE_STATUSES = new Set(['locked', 'available', 'in_progress', 'completed']);
+
+function cleanRequiredString(value, maxLength) {
+    if (typeof value !== 'string') return null;
+    const cleaned = value.trim();
+    if (!cleaned || cleaned.length > maxLength) return null;
+    return cleaned;
+}
+
+function validateSourceMetadata(source) {
+    if (source === undefined) return { value: undefined };
+    if (source === null) return { value: null };
+    if (typeof source !== 'object' || Array.isArray(source)) {
+        return { error: 'La fuente debe ser un objeto de metadatos.' };
+    }
+
+    const forbiddenSourceFields = ['content', 'data', 'bytes', 'base64', 'file'];
+    if (forbiddenSourceFields.some(field => Object.hasOwn(source, field))) {
+        return { error: 'Sólo se aceptan metadatos de la fuente, no el archivo completo.' };
+    }
+
+    const type = source.type;
+    if (!['text', 'pdf'].includes(type)) {
+        return { error: 'La fuente debe ser de tipo text o pdf.' };
+    }
+
+    const name = source.name === undefined
+        ? null
+        : cleanRequiredString(source.name, 255);
+    if (source.name !== undefined && !name) {
+        return { error: 'El nombre de la fuente no es válido.' };
+    }
+
+    const size = source.size === undefined || source.size === null
+        ? null
+        : Number(source.size);
+    if (size !== null && (!Number.isInteger(size) || size < 0 || size > 50_000_000)) {
+        return { error: 'El tamaño de la fuente no es válido.' };
+    }
+
+    const hash = source.hash === undefined || source.hash === null
+        ? null
+        : String(source.hash).trim().toLowerCase();
+    if (hash !== null && !/^[a-f0-9]{64}$/.test(hash)) {
+        return { error: 'El hash debe ser SHA-256 hexadecimal.' };
+    }
+
+    return { value: { type, name, size, hash } };
+}
+
+function validateCreateSession(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+
+    const studentId = cleanRequiredString(body.studentId, 100);
+    const topic = cleanRequiredString(body.topic, 300);
+    const studentName = body.studentName === undefined
+        ? undefined
+        : cleanRequiredString(body.studentName, 150);
+    const source = validateSourceMetadata(body.source);
+
+    if (!studentId) return { error: 'studentId es obligatorio.' };
+    if (!topic) return { error: 'El tema es obligatorio.' };
+    if (body.studentName !== undefined && !studentName) {
+        return { error: 'El nombre del estudiante no es válido.' };
+    }
+    if (source.error) return source;
+
+    return {
+        value: {
+            studentId,
+            studentName,
+            topic,
+            source: source.value
+        }
+    };
+}
+
+function containsPromptKey(value) {
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value)) return value.some(containsPromptKey);
+
+    return Object.entries(value).some(([key, nestedValue]) =>
+        key.toLowerCase().includes('prompt') || containsPromptKey(nestedValue)
+    );
+}
+
+function validateSessionUpdate(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+
+    const changes = {};
+
+    if (body.topic !== undefined) {
+        const topic = cleanRequiredString(body.topic, 300);
+        if (!topic) return { error: 'El tema no es válido.' };
+        changes.topic = topic;
+    }
+
+    if (body.status !== undefined) {
+        if (!SESSION_STATUSES.has(body.status)) {
+            return { error: 'El estado de sesión no es válido.' };
+        }
+        changes.status = body.status;
+    }
+
+    if (body.source !== undefined) {
+        const source = validateSourceMetadata(body.source);
+        if (source.error) return source;
+        changes.source = source.value;
+    }
+
+    if (body.stage !== undefined) {
+        const stage = body.stage;
+        if (!stage || typeof stage !== 'object' || Array.isArray(stage) ||
+            !STAGE_IDS.has(stage.id) || !STAGE_STATUSES.has(stage.status)) {
+            return { error: 'La actualización de etapa no es válida.' };
+        }
+
+        const hasProgress = Object.hasOwn(stage, 'progress');
+        const progress = hasProgress ? stage.progress : undefined;
+        if (hasProgress &&
+            (!progress || typeof progress !== 'object' || Array.isArray(progress))) {
+            return { error: 'El progreso de etapa debe ser un objeto.' };
+        }
+        if (hasProgress && containsPromptKey(progress)) {
+            return { error: 'El progreso debe contener estado estructurado, no prompts.' };
+        }
+        if (hasProgress && JSON.stringify(progress).length > 12000) {
+            return { error: 'El progreso de etapa excede el límite permitido.' };
+        }
+
+        changes.stage = {
+            id: stage.id,
+            status: stage.status,
+            ...(hasProgress ? { progress } : {})
+        };
+    }
+
+    if (!Object.keys(changes).length) {
+        return { error: 'No hay cambios válidos para aplicar.' };
+    }
+
+    return { value: changes };
+}
+
+app.post('/api/sessions', (req, res) => {
+    const validation = validateCreateSession(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const session = sessionRepository.create(validation.value);
+        return res.status(201).json({ ok: true, session });
+    } catch {
+        console.error('Fallo controlado al crear una sesión.');
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo crear la sesión.'
+        });
+    }
+});
+
+app.get('/api/sessions/:sessionId', (req, res) => {
+    const session = sessionRepository.getById(req.params.sessionId);
+    if (!session) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({ ok: true, session });
+});
+
+app.patch('/api/sessions/:sessionId', (req, res) => {
+    const validation = validateSessionUpdate(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const session = sessionRepository.update(
+            req.params.sessionId,
+            validation.value
+        );
+        if (!session) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.json({ ok: true, session });
+    } catch {
+        console.error('Fallo controlado al actualizar una sesión.');
+        return res.status(400).json({
+            ok: false,
+            error: 'No se pudo actualizar la sesión.'
+        });
+    }
+});
+
+app.delete('/api/sessions/:sessionId/progress', (req, res) => {
+    const session = sessionRepository.resetProgress(req.params.sessionId);
+    if (!session) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({ ok: true, session });
+});
 
 function ensureStudent(studentId) {
     db.prepare(`
