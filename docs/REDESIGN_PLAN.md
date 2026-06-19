@@ -130,7 +130,7 @@ Cada fase debe terminar con:
 - aprobación antes de continuar.
 
 
-## Fases inmediatas
+## Plan de fases
 
 ### Fase 1 — Separar la lógica de Three.js
 
@@ -164,7 +164,7 @@ Codex debe justificar cualquier archivo adicional antes de modificarlo.
 
 * reemplazo de los nodos actuales;
 * dialogs;
-* Diagnóstico;
+* Diagnostica;
 * Refuerza;
 * Demuestra;
 * cambios en Gemini;
@@ -192,7 +192,7 @@ Codex debe justificar cualquier archivo adicional antes de modificarlo.
 
 Reemplazar la navegación actual por tres nodos principales:
 
-1. Diagnóstico.
+1. Diagnostica.
 2. Refuerza.
 3. Demuestra.
 
@@ -210,7 +210,7 @@ Los nodos se mostrarán horizontalmente:
 
 Colores:
 
-* Diagnóstico: ámbar;
+* Diagnostica: ámbar;
 * Refuerza: azul;
 * Demuestra: verde.
 
@@ -239,7 +239,7 @@ Colores:
 #### No incluye
 
 * integración nueva con Gemini;
-* PDF dentro de Diagnóstico;
+* PDF dentro de Diagnostica;
 * preguntas diagnósticas;
 * teoría personalizada;
 * flashcards;
@@ -251,10 +251,140 @@ Colores:
 #### Criterios de aceptación
 
 * únicamente se muestran los tres nodos principales;
-* Diagnóstico puede seleccionarse mediante mouse y teclado;
+* Diagnostica puede seleccionarse mediante mouse y teclado;
 * Refuerza y Demuestra comunican que están bloqueados;
 * el dialog abre, cierra y restaura correctamente el foco;
 * los paneles conservan el color correspondiente al nodo;
 * no aparecen errores nuevos en consola;
 * no se añaden dependencias;
 * el backend permanece sin cambios funcionales.
+
+
+## Estado de implementación
+
+| Fase | Descripción                           | Estado     |
+| ---- | ------------------------------------- | ---------- |
+| 0    | Inspección y baseline                 | Completada |
+| 1    | Separar la lógica de Three.js         | Completada |
+| 2    | Tres nodos y dialog accesible         | Completada |
+| 3    | Trasladar Gemini al backend           | Pendiente  |
+| 4    | Migraciones y sesiones SQLite         | Pendiente  |
+| 5    | Implementar Diagnostica               | Pendiente  |
+| 6    | Nodos dinámicos de puntos débiles     | Pendiente  |
+| 7    | Implementar Refuerza                  | Pendiente  |
+| 8    | Implementar Demuestra                 | Pendiente  |
+| 9    | Integración, accesibilidad y limpieza | Pendiente  |
+
+Los estados permitidos son:
+
+* `Pendiente`
+* `En progreso`
+* `Completada`
+* `Bloqueada`
+
+Una fase sólo puede marcarse como completada después de cumplir sus criterios
+de aceptación, revisar el diff y confirmar sus cambios en Git.
+
+---
+
+### Fase 3 — Trasladar Gemini al backend
+
+#### Objetivo
+
+Eliminar toda exposición de la API key y hacer que el frontend se comunique
+con Gemini exclusivamente mediante el backend Express.
+
+#### Archivos previstos
+
+* `backend/server.js`
+* `backend/.env.example`
+* `backend/services/gemini.js`
+* `js/llm-client.js`
+* `index.html`
+* posiblemente `js/main.js`
+
+Codex debe justificar cualquier archivo adicional antes de modificarlo.
+
+#### Incluye
+
+* lectura de `GEMINI_API_KEY` únicamente desde `backend/.env`;
+* variable configurable `GEMINI_MODEL`;
+* servicio backend dedicado para Gemini;
+* endpoint backend para solicitudes del frontend;
+* validación básica de entradas;
+* manejo controlado de errores;
+* eliminación del modal de API key;
+* eliminación de claves almacenadas en `localStorage`;
+* conversión de `js/llm-client.js` en cliente de la API propia;
+* conservación del fallback local cuando Gemini no esté configurado;
+* creación de `backend/.env.example` sin secretos.
+
+#### No incluye
+
+* preguntas diagnósticas definitivas;
+* extracción o análisis nuevo de PDF;
+* contenido de Refuerza;
+* flashcards;
+* Demuestra;
+* migraciones SQLite;
+* cambios en el modelo de sesiones;
+* dependencias nuevas sin autorización.
+
+#### Criterios de aceptación
+
+* ninguna clave aparece en HTML o JavaScript del frontend;
+* ninguna clave se guarda en `localStorage` o `sessionStorage`;
+* el frontend no llama directamente a los servidores de Gemini;
+* las solicitudes de IA pasan por el backend;
+* la ausencia de `GEMINI_API_KEY` activa un fallback controlado;
+* los errores del proveedor no bloquean la interfaz;
+* no se imprimen secretos en terminal, logs o respuestas HTTP;
+* no se añaden dependencias sin autorización;
+* el código modificado pasa las verificaciones aplicables.
+
+---
+
+### Fase 4 — Migraciones y sesiones SQLite
+
+Crear migraciones aditivas y versionadas para sesiones, progreso por etapa,
+subtemas, intentos, preguntas, respuestas, flashcards y revisiones, sin
+eliminar las tablas o datos anteriores.
+
+---
+
+### Fase 5 — Diagnostica
+
+Permitir tema escrito o PDF, confirmar los subtemas detectados, formular cuatro
+preguntas, almacenar las respuestas y generar un perfil estructurado con
+fortalezas, debilidades y dominio por subtema.
+
+---
+
+### Fase 6 — Puntos débiles dinámicos
+
+Representar alrededor de Refuerza los puntos débiles activos guardados en
+SQLite. Sus identificadores y posiciones deben ser estables. Los puntos
+resueltos dejan de mostrarse, pero permanecen en el historial.
+
+---
+
+### Fase 7 — Refuerza
+
+Generar teoría breve, un ejemplo, entre cinco y ocho flashcards adaptativos y
+dos ejercicios guiados. Guardar revisiones, confianza y progreso.
+
+---
+
+### Fase 8 — Demuestra
+
+Presentar cinco preguntas sin revelar respuestas hasta finalizar. Aprobar con
+80 % o más. Si no aprueba, actualizar las debilidades y regresar a Refuerza sin
+repetir Diagnostica.
+
+---
+
+### Fase 9 — Integración, accesibilidad y limpieza
+
+Probar recorridos completos, recarga de sesiones, fallback local, errores del
+backend, navegación por teclado, dialogs, responsive y persistencia. Eliminar
+únicamente código muerto confirmado y actualizar la documentación.
