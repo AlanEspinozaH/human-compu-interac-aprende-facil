@@ -8,6 +8,12 @@ import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
 import { createSessionRepository } from './repositories/sessions.js';
+import { createReinforcementRepository } from './repositories/reinforcement.js';
+import {
+    createReinforcementService,
+    ReinforcementGenerationUnavailableError,
+    ReinforcementNotReadyError
+} from './services/reinforcement.js';
 import {
     analyzeDiagnosticSource,
     DiagnosticGenerationUnavailableError,
@@ -21,6 +27,11 @@ import {
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 const sessionRepository = createSessionRepository(db);
+const reinforcementRepository = createReinforcementRepository(db);
+const reinforcementService = createReinforcementService({
+    sessionRepository,
+    reinforcementRepository
+});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -420,6 +431,52 @@ app.get('/api/sessions/:sessionId', (req, res) => {
         return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
     }
     return res.json({ ok: true, session });
+});
+
+app.get('/api/sessions/:sessionId/reinforcement/initial', (req, res) => {
+    const result = reinforcementService.getInitial(req.params.sessionId);
+    if (!result.session) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({
+        ok: true,
+        reinforcement: result.reinforcement
+    });
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/initial', async (req, res) => {
+    try {
+        const result = await reinforcementService.createInitial(
+            req.params.sessionId
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({
+            ok: true,
+            created: result.created,
+            reinforcement: result.reinforcement
+        });
+    } catch (error) {
+        if (error instanceof ReinforcementGenerationUnavailableError ||
+            error instanceof ReinforcementNotReadyError) {
+            return res.status(error.status).json({
+                ok: false,
+                code: error.code,
+                error: error.message,
+                ...(error.generationReason
+                    ? { generationReason: error.generationReason }
+                    : {})
+            });
+        }
+        console.error('Fallo controlado al generar Refuerzo inicial.', {
+            reason: error.message
+        });
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo generar el Refuerzo inicial.'
+        });
+    }
 });
 
 app.patch('/api/sessions/:sessionId/subtopics/:subtopicId', (req, res) => {

@@ -78,6 +78,24 @@ export class LLMClient {
         return payload.session;
     }
 
+    async getInitialReinforcement(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/initial`
+        );
+        return payload.reinforcement;
+    }
+
+    async generateInitialReinforcement(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/initial`,
+            { method: 'POST' }
+        );
+        return {
+            created: Boolean(payload.created),
+            reinforcement: payload.reinforcement
+        };
+    }
+
     async getLatestSession(studentId) {
         const payload = await this.requestJson(
             `/sessions/latest/${encodeURIComponent(studentId)}`

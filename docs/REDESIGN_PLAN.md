@@ -416,8 +416,8 @@ Colores:
 | 2    | Tres nodos y dialog accesible                   | Completada  |
 | 3    | Gemini en backend                               | Completada  |
 | 4    | Migraciones y sesiones SQLite                   | Completada  |
-| 5    | Completar Diagnostica                           | En progreso |
-| 6    | Nodos dinámicos de debilidades                  | Pendiente   |
+| 5    | Completar Diagnostica                           | Completada  |
+| 6    | Nodos dinámicos de debilidades                  | Completada  |
 | 7A   | Refuerzo inicial                                | Pendiente   |
 | 7B   | Flashcards y práctica guiada                    | Pendiente   |
 | 8A   | Demuestra y evaluación backend                  | Pendiente   |

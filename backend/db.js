@@ -23,6 +23,14 @@ const migrations = [
             'migrations',
             '001_structured_sessions.sql'
         )
+    },
+    {
+        version: 2,
+        path: path.join(
+            __dirname,
+            'migrations',
+            '002_reinforcement_cycles.sql'
+        )
     }
 ];
 

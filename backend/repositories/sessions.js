@@ -620,6 +620,9 @@ export function createSessionRepository(database) {
         return true;
     });
 
+    const deleteReinforcementCycles = database.prepare(`
+        DELETE FROM reinforcement_cycles WHERE session_id = ?
+    `);
     const deleteAttempts = database.prepare(`
         DELETE FROM assessment_attempts WHERE session_id = ?
     `);
@@ -643,6 +646,7 @@ export function createSessionRepository(database) {
     const resetTransaction = database.transaction((sessionId) => {
         if (!getSessionRow.get(sessionId)) return false;
 
+        deleteReinforcementCycles.run(sessionId);
         deleteAttempts.run(sessionId);
         deleteFlashcards.run(sessionId);
         deleteSubtopics.run(sessionId);

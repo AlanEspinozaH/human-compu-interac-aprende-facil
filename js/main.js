@@ -203,6 +203,10 @@ class LearningConstellationsApp {
         this.preparingNewTopic = false;
         this.dialogTrigger = null;
         this.selectedDialogData = null;
+        this.initialReinforcement = null;
+        this.initialReinforcementLoaded = false;
+        this.reinforcementBusy = false;
+        this.reinforcementError = '';
 
         this.init();
     }
@@ -507,6 +511,12 @@ class LearningConstellationsApp {
         });
 
         const handleWeaknessSelection = event => {
+            const action = event.target.closest('[data-reinforcement-action]');
+            if (action) {
+                this.generateInitialReinforcement();
+                return;
+            }
+
             const button = event.target.closest('[data-weakness-subtopic-id]');
             if (!button) return;
             this.selectWeakness(button.dataset.weaknessSubtopicId, button);
@@ -579,7 +589,11 @@ class LearningConstellationsApp {
     }
 
     setCurrentSession(session) {
+        const sessionChanged = this.currentSession?.id !== session?.id;
         this.currentSession = session;
+        if (sessionChanged || session?.status === 'diagnostic_pending') {
+            this.resetInitialReinforcementState();
+        }
         if (session?.id) {
             localStorage.setItem(ACTIVE_SESSION_KEY, session.id);
         }
@@ -588,6 +602,13 @@ class LearningConstellationsApp {
         if (this.selectedNode?.userData?.id === 'diagnostic') {
             this.renderDiagnosticWorkflow();
         }
+    }
+
+    resetInitialReinforcementState() {
+        this.initialReinforcement = null;
+        this.initialReinforcementLoaded = false;
+        this.reinforcementBusy = false;
+        this.reinforcementError = '';
     }
 
     getStage(stageId) {
@@ -824,37 +845,21 @@ class LearningConstellationsApp {
     renderReinforcementPlaceholder(container, data) {
         const content = document.createElement('section');
         content.className = 'reinforcement-focus';
-        const title = document.createElement('h3');
-        const description = document.createElement('p');
-        const note = document.createElement('p');
-        note.className = 'reinforcement-focus-note';
-        note.textContent =
-            'El contenido completo de Refuerza se implementará en la fase siguiente.';
 
         if (data.dialogMode === 'weakness') {
-            title.textContent = 'Enfoque seleccionado';
-            description.className = 'reinforcement-focus-name';
-            description.textContent = data.focusedSubtopic.name;
-            content.append(title, description, note);
-            container.appendChild(content);
-            return;
-        }
-
-        const subtopics = data.dialogMode === 'weakness-group'
-            ? data.groupedSubtopics
-            : this.getActiveWeaknesses();
-        title.textContent = data.dialogMode === 'weakness-group'
-            ? 'Selecciona un punto débil'
-            : 'Puntos débiles para reforzar';
-        description.textContent = subtopics.length
-            ? 'Elige un subtema para mantener Refuerza enfocado.'
-            : 'No hay puntos débiles activos. Refuerza podrá consolidar los subtemas estudiados.';
-        content.append(title, description);
-
-        if (subtopics.length) {
+            const focusLabel = document.createElement('p');
+            focusLabel.className = 'reinforcement-focus-note';
+            focusLabel.textContent = 'Enfoque seleccionado';
+            const focusName = document.createElement('h3');
+            focusName.className = 'reinforcement-focus-name';
+            focusName.textContent = data.focusedSubtopic.name;
+            content.append(focusLabel, focusName);
+        } else if (data.dialogMode === 'weakness-group') {
+            const title = document.createElement('h3');
+            title.textContent = 'Selecciona un punto débil';
             const list = document.createElement('div');
             list.className = 'reinforcement-focus-list';
-            for (const subtopic of subtopics) {
+            for (const subtopic of data.groupedSubtopics) {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'reinforcement-focus-button';
@@ -862,11 +867,183 @@ class LearningConstellationsApp {
                 button.textContent = subtopic.name;
                 list.appendChild(button);
             }
-            content.appendChild(list);
+            content.append(title, list);
         }
 
-        content.appendChild(note);
+        if (this.reinforcementBusy) {
+            const status = document.createElement('p');
+            status.className = 'reinforcement-status';
+            status.setAttribute('role', 'status');
+            status.textContent = this.initialReinforcementLoaded
+                ? 'Generando y guardando Refuerzo inicial…'
+                : 'Consultando Refuerzo inicial guardado…';
+            content.appendChild(status);
+            container.appendChild(content);
+            return;
+        }
+
+        if (!this.initialReinforcementLoaded) {
+            const status = document.createElement('p');
+            status.className = 'reinforcement-status';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Consultando Refuerzo inicial guardado…';
+            content.appendChild(status);
+            container.appendChild(content);
+            queueMicrotask(() => this.loadInitialReinforcement());
+            return;
+        }
+
+        if (this.reinforcementError) {
+            const error = document.createElement('p');
+            error.className = 'reinforcement-error';
+            error.setAttribute('role', 'alert');
+            error.textContent = this.reinforcementError;
+            content.appendChild(error);
+        }
+
+        if (!this.initialReinforcement) {
+            const description = document.createElement('p');
+            description.textContent =
+                'Genera una explicación inicial separada para cada debilidad activa. El contenido se guardará y se reutilizará al recargar.';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'reinforcement-primary';
+            button.dataset.reinforcementAction = 'generate';
+            button.textContent = this.reinforcementError
+                ? 'Reintentar generación'
+                : 'Generar Refuerzo inicial';
+            content.append(description, button);
+            container.appendChild(content);
+            return;
+        }
+
+        const meta = document.createElement('p');
+        meta.className = 'reinforcement-generation-meta';
+        meta.textContent = this.initialReinforcement.generationMode === 'gemini'
+            ? 'Contenido generado con Gemini y guardado en la sesión.'
+            : 'Contenido del catálogo local de demostración, guardado en la sesión.';
+        content.appendChild(meta);
+
+        const selectedContents = this.getVisibleInitialReinforcementContents(
+            data
+        );
+        if (!selectedContents.length) {
+            const empty = document.createElement('p');
+            empty.className = 'reinforcement-status';
+            empty.textContent =
+                'El Refuerzo inicial persistido no contiene este subtema. No se regeneró para proteger el contenido existente.';
+            content.appendChild(empty);
+        }
+
+        for (const item of selectedContents) {
+            const article = document.createElement('article');
+            article.className = 'reinforcement-content-card';
+            const title = document.createElement('h3');
+            title.textContent = item.subtopicName;
+            article.appendChild(title);
+            this.appendReinforcementField(
+                article,
+                'Objetivo',
+                item.objective
+            );
+            this.appendReinforcementField(
+                article,
+                'Explicación breve',
+                item.explanation
+            );
+            this.appendReinforcementField(
+                article,
+                'Ejemplo resuelto',
+                item.workedExample
+            );
+            this.appendReinforcementField(
+                article,
+                'Error frecuente',
+                item.commonError
+            );
+            this.appendReinforcementField(
+                article,
+                'Por qué fue recomendado',
+                item.recommendationReason
+            );
+            content.appendChild(article);
+        }
+
         container.appendChild(content);
+    }
+
+    appendReinforcementField(container, label, value) {
+        const section = document.createElement('section');
+        section.className = 'reinforcement-content-section';
+        const title = document.createElement('h4');
+        title.textContent = label;
+        const paragraph = document.createElement('p');
+        paragraph.textContent = value;
+        section.append(title, paragraph);
+        container.appendChild(section);
+    }
+
+    getVisibleInitialReinforcementContents(data) {
+        const contents = this.initialReinforcement?.contents || [];
+        if (data.dialogMode === 'weakness') {
+            return contents.filter(
+                item => item.subtopicId === data.focusedSubtopic.id
+            );
+        }
+        if (data.dialogMode === 'weakness-group') {
+            const ids = new Set(
+                data.groupedSubtopics.map(item => item.id)
+            );
+            return contents.filter(item => ids.has(item.subtopicId));
+        }
+        return contents;
+    }
+
+    refreshReinforcementDialog() {
+        if (this.selectedDialogData?.id !== 'reinforcement') return;
+        this.renderNodeDialog(this.selectedDialogData);
+    }
+
+    async loadInitialReinforcement() {
+        if (this.reinforcementBusy || this.initialReinforcementLoaded ||
+            !this.currentSession?.id) return;
+
+        this.reinforcementBusy = true;
+        this.reinforcementError = '';
+        this.refreshReinforcementDialog();
+        try {
+            this.initialReinforcement =
+                await this.llm.getInitialReinforcement(this.currentSession.id);
+        } catch (error) {
+            this.reinforcementError = error.message;
+        } finally {
+            this.initialReinforcementLoaded = true;
+            this.reinforcementBusy = false;
+            this.refreshReinforcementDialog();
+        }
+    }
+
+    async generateInitialReinforcement() {
+        if (this.reinforcementBusy || !this.currentSession?.id) return;
+
+        this.reinforcementBusy = true;
+        this.reinforcementError = '';
+        this.refreshReinforcementDialog();
+        try {
+            const result = await this.llm.generateInitialReinforcement(
+                this.currentSession.id
+            );
+            this.initialReinforcement = result.reinforcement;
+            this.initialReinforcementLoaded = true;
+            const session = await this.llm.getSession(this.currentSession.id);
+            this.setCurrentSession(session);
+        } catch (error) {
+            this.reinforcementError = error.message;
+            this.initialReinforcementLoaded = true;
+        } finally {
+            this.reinforcementBusy = false;
+            this.refreshReinforcementDialog();
+        }
     }
 
     focusDialogContent(nodeId) {

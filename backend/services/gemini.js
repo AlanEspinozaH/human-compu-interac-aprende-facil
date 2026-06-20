@@ -33,7 +33,8 @@ export async function generateWithGemini({
     systemPrompt,
     history,
     temperature,
-    maxOutputTokens
+    maxOutputTokens,
+    responseMimeType
 }) {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
@@ -75,7 +76,8 @@ export async function generateWithGemini({
                     generationConfig: {
                         temperature,
                         maxOutputTokens,
-                        topP: 0.9
+                        topP: 0.9,
+                        ...(responseMimeType ? { responseMimeType } : {})
                     }
                 }),
                 signal: controller.signal
