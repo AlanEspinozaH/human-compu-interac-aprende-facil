@@ -37,6 +37,15 @@ const CONFIG = {
 const API_BASE_URL = 'http://localhost:3001/api';
 const STUDENT_ID = 'demo-student';
 const ACTIVE_SESSION_KEY = 'aprende_facil_active_session_v1';
+const DIAGNOSTIC_PDF_LIMITS = Object.freeze({
+    maxFileSize: 20_000_000,
+    maxPages: 80,
+    maxTextLength: 36_000,
+    maxPageLength: 5_000,
+    maxHeadings: 16,
+    maxFragments: 6,
+    maxFragmentLength: 700
+});
 
 const PRIMARY_NODES = [
     {
@@ -170,9 +179,10 @@ class LearningConstellationsApp {
         this.voiceProfiles = [];
         this.progress = this.createEmptyProgress();
         this.currentPdfText = '';
-        this.currentDiagnosticPdfPages = [];
+        this.currentDiagnosticPdfContext = null;
         this.currentPdfMetadata = null;
         this.currentSession = null;
+        this.sessionRestorePromise = null;
         this.detectedAnalysis = null;
         this.diagnosticBusy = false;
         this.preparingNewTopic = false;
@@ -188,7 +198,7 @@ class LearningConstellationsApp {
         this.setupUI();
         this.applySessionState();
         this.constellation.start();
-        this.restoreSession();
+        this.sessionRestorePromise = this.restoreSession();
     }
 
     async loadProgressFromApi() {
@@ -703,7 +713,7 @@ class LearningConstellationsApp {
         document.getElementById('diagnostic-subtopics').value =
             (analysis.subtopics || []).map(item => item.name).join('\n');
         document.getElementById('diagnostic-subtopics-help').textContent =
-            'Escribe un subtema por línea. Confirma entre uno y cuatro.';
+            'Escribe un subtema por línea. Confirma entre dos y cuatro.';
 
         const titleGroup = document.getElementById(
             'diagnostic-document-title-group'
@@ -715,7 +725,7 @@ class LearningConstellationsApp {
             this.getAnalysisOriginLabel(analysis.analysisMode);
 
         const warnings = document.getElementById('diagnostic-analysis-warnings');
-        warnings.innerHTML = '';
+        warnings.replaceChildren();
         for (const warning of analysis.analysisWarnings || []) {
             const item = document.createElement('li');
             item.textContent = warning;
@@ -805,7 +815,7 @@ class LearningConstellationsApp {
     async handleDiagnosticPdfUpload(event) {
         const file = event.target.files?.[0];
         const status = document.getElementById('diagnostic-pdf-status');
-        this.currentDiagnosticPdfPages = [];
+        this.currentDiagnosticPdfContext = null;
         this.currentPdfMetadata = null;
 
         if (!file) {
@@ -818,7 +828,7 @@ class LearningConstellationsApp {
             status.textContent = 'Archivo no válido. Selecciona un PDF.';
             return;
         }
-        if (file.size > 20_000_000) {
+        if (file.size > DIAGNOSTIC_PDF_LIMITS.maxFileSize) {
             event.target.value = '';
             status.textContent = 'El PDF excede el límite de 20 MB.';
             return;
@@ -832,12 +842,26 @@ class LearningConstellationsApp {
                 data: arrayBuffer.slice(0)
             }).promise;
             const extractedPages = [];
+            const processedPageCount = Math.min(
+                pdf.numPages,
+                DIAGNOSTIC_PDF_LIMITS.maxPages
+            );
+            let remainingCharacters = DIAGNOSTIC_PDF_LIMITS.maxTextLength;
 
-            for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+            let actualProcessedPageCount = 0;
+            for (let pageNumber = 1; pageNumber <= processedPageCount;
+                pageNumber += 1) {
+                if (remainingCharacters <= 0) break;
                 const page = await pdf.getPage(pageNumber);
+                actualProcessedPageCount += 1;
                 const content = await page.getTextContent();
-                const text = this.extractDiagnosticPdfPageText(content.items);
+                const text = this.extractDiagnosticPdfPageText(content.items)
+                    .slice(0, Math.min(
+                        DIAGNOSTIC_PDF_LIMITS.maxPageLength,
+                        remainingCharacters
+                    ));
                 if (text) extractedPages.push({ pageNumber, text });
+                remainingCharacters -= text.length;
             }
 
             if (!extractedPages.length) {
@@ -846,8 +870,9 @@ class LearningConstellationsApp {
                 return;
             }
 
-            this.currentDiagnosticPdfPages = this.selectDiagnosticPdfPages(
-                extractedPages
+            this.currentDiagnosticPdfContext = this.buildDiagnosticPdfContext(
+                extractedPages,
+                actualProcessedPageCount
             );
             this.currentPdfMetadata = {
                 type: 'pdf',
@@ -856,7 +881,7 @@ class LearningConstellationsApp {
                 hash
             };
             status.textContent =
-                `PDF listo: ${pdf.numPages} página(s). Se conservaron límites de página y sólo se enviarán fragmentos seleccionados.`;
+                `PDF listo: ${actualProcessedPageCount} página(s) procesada(s). Sólo se enviarán el título, los encabezados y fragmentos seleccionados.`;
         } catch (error) {
             console.error('No se pudo extraer el PDF:', error);
             status.textContent = 'No se pudo leer el PDF seleccionado.';
@@ -877,38 +902,177 @@ class LearningConstellationsApp {
             .trim();
     }
 
-    selectDiagnosticPdfPages(pages) {
-        const seen = new Set();
-        const uniquePages = pages.filter(page => {
-            const signature = page.text
-                .replace(/\s+/g, ' ')
-                .trim()
-                .slice(0, 600)
-                .toLocaleLowerCase('es');
-            if (!signature || seen.has(signature)) return false;
-            seen.add(signature);
-            return true;
-        });
-        const scored = uniquePages.map((page, index) => ({
-            ...page,
-            score:
-                (/\b(?:índice|indice|contenido|contenidos|sommario)\b/i.test(page.text) ? 120 : 0) +
-                (/^\s*\d+(?:\.\d+)*\s+[\p{Lu}¿¡]/mu.test(page.text) ? 100 : 0) +
-                (index < 6 ? 80 - index : 0)
-        })).sort((left, right) =>
-            right.score - left.score || left.pageNumber - right.pageNumber
+    getDiagnosticPdfLines(page) {
+        return page.text.split('\n')
+            .map(line => line.replace(/\s+/g, ' ').trim())
+            .filter(Boolean);
+    }
+
+    getDiagnosticPdfLineSignature(line) {
+        return line
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/\s+(?:p[aá]gina|page)?\s*\d+(?:\s*\/\s*\d+)?$/i, '')
+            .replace(/[^a-zA-Z0-9]+/g, ' ')
+            .trim()
+            .toLowerCase();
+    }
+
+    cleanDiagnosticPdfPages(pages) {
+        const marginCounts = new Map();
+        for (const page of pages) {
+            const lines = this.getDiagnosticPdfLines(page);
+            const margins = new Set(
+                [...lines.slice(0, 3), ...lines.slice(-3)]
+                    .map(line => this.getDiagnosticPdfLineSignature(line))
+                    .filter(signature => signature.length >= 4)
+            );
+            for (const signature of margins) {
+                marginCounts.set(signature, (marginCounts.get(signature) || 0) + 1);
+            }
+        }
+        const repeatedThreshold = Math.max(2, Math.ceil(pages.length * 0.2));
+        const repeatedMargins = new Set(
+            [...marginCounts.entries()]
+                .filter(([, count]) => count >= repeatedThreshold)
+                .map(([signature]) => signature)
         );
 
-        const selected = [];
-        let remaining = 36000;
-        for (const page of scored) {
-            if (remaining <= 0 || selected.length === 24) break;
-            const text = page.text.slice(0, Math.min(5000, remaining));
-            if (!text) continue;
-            selected.push({ pageNumber: page.pageNumber, text });
-            remaining -= text.length;
+        return pages.map(page => ({
+            pageNumber: page.pageNumber,
+            text: this.getDiagnosticPdfLines(page)
+                .filter(line => !/^(?:(?:p[aá]gina|page)\s*)?\d+(?:\s*\/\s*\d+)?$/i.test(line))
+                .filter(line => !repeatedMargins.has(
+                    this.getDiagnosticPdfLineSignature(line)
+                ))
+                .join('\n')
+        })).filter(page => page.text);
+    }
+
+    isDiagnosticPdfHeading(line) {
+        const cleaned = line
+            .replace(/^[•·▪◦*-]\s*/, '')
+            .replace(/^\d+(?:\.\d+)*[.)]?\s+/, '')
+            .trim();
+        if (cleaned.length < 3 || cleaned.length > 120 ||
+            cleaned.split(/\s+/).length > 13 || /[.!?;:]$/.test(cleaned)) {
+            return false;
         }
-        return selected.sort((left, right) => left.pageNumber - right.pageNumber);
+        if (/^(?:p[aá]gina|page|autor|autora|author|universidad|university)\b/i.test(cleaned)) {
+            return false;
+        }
+        const letters = cleaned.match(/\p{L}/gu) || [];
+        if (letters.length < 3) return false;
+        const uppercase = cleaned.match(/\p{Lu}/gu) || [];
+        return /^\d+(?:\.\d+)*[.)]?\s+/u.test(line) ||
+            uppercase.length / letters.length >= 0.55 ||
+            (/^[\p{Lu}¿¡]/u.test(cleaned) && cleaned.split(/\s+/).length <= 8);
+    }
+
+    extractDiagnosticPdfTitle(pages) {
+        const candidates = this.getDiagnosticPdfLines(pages[0] || { text: '' })
+            .slice(0, 12)
+            .map((line, index) => ({
+                line: line.replace(/^(?:t[ií]tulo|title)\s*[:\-]\s*/i, ''),
+                index,
+                words: line.split(/\s+/).length
+            }))
+            .filter(item => item.line.length >= 4 && item.line.length <= 160)
+            .filter(item => !/@|https?:\/\/|www\.|\b(?:19|20)\d{2}\b/i.test(item.line))
+            .filter(item => !/\b(?:universidad|university|facultad|faculty|instituto|institute)\b/i.test(item.line))
+            .filter(item => !/^(?:índice|indice|contenido|contenidos|table of contents)$/i.test(item.line))
+            .map(item => ({
+                ...item,
+                score: 80 - item.index * 7 +
+                    (item.words >= 2 ? 10 : 0) -
+                    (/[.!?]$/.test(item.line) ? 12 : 0) -
+                    (item.words > 14 ? 25 : 0)
+            }))
+            .sort((left, right) => right.score - left.score);
+        return candidates[0]?.line || null;
+    }
+
+    extractDiagnosticPdfHeadings(pages, documentTitle) {
+        const seen = new Set();
+        const titleSignature = this.getDiagnosticPdfLineSignature(
+            documentTitle || ''
+        );
+        const headings = [];
+        for (const page of pages) {
+            for (const line of this.getDiagnosticPdfLines(page)) {
+                if (!this.isDiagnosticPdfHeading(line)) continue;
+                const title = line
+                    .replace(/^[•·▪◦*-]\s*/, '')
+                    .replace(/^\d+(?:\.\d+)*[.)]?\s+/, '')
+                    .trim();
+                const signature = this.getDiagnosticPdfLineSignature(title);
+                if (!signature || signature === titleSignature || seen.has(signature)) {
+                    continue;
+                }
+                seen.add(signature);
+                headings.push({ page: page.pageNumber, title });
+                if (headings.length === DIAGNOSTIC_PDF_LIMITS.maxHeadings) {
+                    return headings;
+                }
+            }
+        }
+        return headings;
+    }
+
+    buildDiagnosticPdfFragments(pages, headings) {
+        const fragments = [];
+        const usedPages = new Set();
+        for (const heading of headings) {
+            if (fragments.length === DIAGNOSTIC_PDF_LIMITS.maxFragments) break;
+            const page = pages.find(item => item.pageNumber === heading.page);
+            if (!page) continue;
+            const lines = this.getDiagnosticPdfLines(page);
+            const headingSignature = this.getDiagnosticPdfLineSignature(heading.title);
+            const start = lines.findIndex(line =>
+                this.getDiagnosticPdfLineSignature(line).includes(headingSignature)
+            );
+            const selectedLines = [];
+            for (const line of lines.slice(Math.max(0, start))) {
+                if (selectedLines.length && this.isDiagnosticPdfHeading(line)) break;
+                selectedLines.push(line);
+            }
+            const excerpt = selectedLines.join(' ')
+                .slice(0, DIAGNOSTIC_PDF_LIMITS.maxFragmentLength)
+                .trim();
+            if (!excerpt) continue;
+            fragments.push({
+                page: page.pageNumber,
+                heading: heading.title,
+                excerpt
+            });
+            usedPages.add(page.pageNumber);
+        }
+        for (const page of pages) {
+            if (fragments.length === DIAGNOSTIC_PDF_LIMITS.maxFragments) break;
+            if (usedPages.has(page.pageNumber)) continue;
+            const excerpt = page.text.replace(/\s+/g, ' ')
+                .slice(0, DIAGNOSTIC_PDF_LIMITS.maxFragmentLength)
+                .trim();
+            if (excerpt) {
+                fragments.push({ page: page.pageNumber, heading: null, excerpt });
+            }
+        }
+        return fragments;
+    }
+
+    buildDiagnosticPdfContext(pages, pageCount) {
+        const cleanedPages = this.cleanDiagnosticPdfPages(pages);
+        const documentTitle = this.extractDiagnosticPdfTitle(cleanedPages);
+        const headings = this.extractDiagnosticPdfHeadings(
+            cleanedPages,
+            documentTitle
+        );
+        return {
+            documentTitle,
+            headings,
+            fragments: this.buildDiagnosticPdfFragments(cleanedPages, headings),
+            pageCount
+        };
     }
 
     async hashArrayBuffer(arrayBuffer) {
@@ -927,7 +1091,7 @@ class LearningConstellationsApp {
     }
 
     async runDiagnosticAnalysis(topic) {
-        if (!topic && !this.currentDiagnosticPdfPages.length) {
+        if (!topic && !this.currentDiagnosticPdfContext) {
             this.showDiagnosticError('Escribe un tema o adjunta un PDF con texto.');
             return;
         }
@@ -937,7 +1101,9 @@ class LearningConstellationsApp {
         try {
             this.detectedAnalysis = await this.llm.analyzeDiagnostic({
                 topic,
-                pdfPages: this.currentDiagnosticPdfPages
+                ...(this.currentDiagnosticPdfContext
+                    ? { pdfContext: this.currentDiagnosticPdfContext }
+                    : {})
             });
             this.renderDiagnosticConfirmation();
             await this.saveDiagnosticDraft({ silent: true, manageBusy: false });
@@ -996,6 +1162,9 @@ class LearningConstellationsApp {
 
     async ensureDiagnosticDraftSession() {
         const draft = this.buildDiagnosticDraft();
+        if (this.sessionRestorePromise) {
+            await this.sessionRestorePromise;
+        }
         const topic = draft.topic;
         if (!topic) throw new Error('Confirma el tema antes de guardar.');
 
@@ -1051,7 +1220,7 @@ class LearningConstellationsApp {
     }
 
     async chooseDiagnosticDemoTopic() {
-        this.currentDiagnosticPdfPages = [];
+        this.currentDiagnosticPdfContext = null;
         this.currentPdfMetadata = null;
         document.getElementById('diagnostic-pdf').value = '';
         document.getElementById('diagnostic-pdf-status').textContent =
@@ -1066,8 +1235,8 @@ class LearningConstellationsApp {
             .map(value => value.trim())
             .filter(Boolean);
         const uniqueNames = [...new Set(names)];
-        if (uniqueNames.length < 1 || uniqueNames.length > 4) {
-            throw new Error('Confirma entre uno y cuatro subtemas, uno por línea.');
+        if (uniqueNames.length < 2 || uniqueNames.length > 4) {
+            throw new Error('Confirma entre dos y cuatro subtemas, uno por línea.');
         }
         return uniqueNames.map(name => ({ name }));
     }
@@ -1149,7 +1318,7 @@ class LearningConstellationsApp {
             question.text;
 
         const options = document.getElementById('diagnostic-options');
-        options.innerHTML = '';
+        options.replaceChildren();
         question.options.forEach((option, index) => {
             const label = document.createElement('label');
             label.className = 'diagnostic-option';
@@ -1264,7 +1433,7 @@ class LearningConstellationsApp {
 
     renderTextList(elementId, values, emptyText) {
         const list = document.getElementById(elementId);
-        list.innerHTML = '';
+        list.replaceChildren();
         const items = values.length
             ? values
             : (emptyText ? [emptyText] : []);
@@ -1297,7 +1466,7 @@ class LearningConstellationsApp {
     clearDiagnosticDraft() {
         this.detectedAnalysis = null;
         this.currentPdfText = '';
-        this.currentDiagnosticPdfPages = [];
+        this.currentDiagnosticPdfContext = null;
         this.currentPdfMetadata = null;
         this.diagnosticBusy = false;
 
@@ -1308,9 +1477,9 @@ class LearningConstellationsApp {
         document.getElementById('diagnostic-pdf-status').textContent =
             'Se extraerá texto en el navegador. El archivo completo no se guardará.';
         document.getElementById('diagnostic-subtopics-help').textContent =
-            'Escribe un subtema por línea. Confirma entre uno y cuatro.';
+            'Escribe un subtema por línea. Confirma entre dos y cuatro.';
         document.getElementById('diagnostic-draft-status').textContent = '';
-        document.getElementById('diagnostic-analysis-warnings').innerHTML = '';
+        document.getElementById('diagnostic-analysis-warnings').replaceChildren();
         document.getElementById('diagnostic-generation-warning').textContent = '';
         document.getElementById('diagnostic-demo-topic').classList.add('hidden');
         this.clearDiagnosticError();

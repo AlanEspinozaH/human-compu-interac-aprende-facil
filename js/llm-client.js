@@ -40,10 +40,14 @@ export class LLMClient {
         return payload.capabilities;
     }
 
-    async analyzeDiagnostic({ topic, pdfPages }) {
+    async analyzeDiagnostic({ topic, pdfContext }) {
+        const requestBody = {
+            topic,
+            ...(pdfContext ? { pdfContext } : {})
+        };
         const payload = await this.requestJson('/diagnostic/analyze', {
             method: 'POST',
-            body: JSON.stringify({ topic, pdfPages })
+            body: JSON.stringify(requestBody)
         });
         return payload.analysis;
     }

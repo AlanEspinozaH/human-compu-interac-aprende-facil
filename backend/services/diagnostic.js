@@ -1,7 +1,7 @@
 import { generateWithGemini } from './gemini.js';
 
 const QUESTION_COUNT = 4;
-const MIN_SUBTOPICS = 1;
+const MIN_SUBTOPICS = 2;
 const MAX_SUBTOPICS = 4;
 const MAX_PDF_PAGES = 80;
 const MAX_PDF_TEXT_LENGTH = 36000;
@@ -255,6 +255,71 @@ function normalizePdfPages({ pdfPages, pdfText }) {
         remaining -= pageText.length;
     }
     return pages;
+}
+
+function normalizePdfContext(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+
+    const documentTitle = cleanText(value.documentTitle, 160);
+    const headings = Array.isArray(value.headings)
+        ? value.headings.slice(0, 16).map(item => {
+            const page = Number(item?.page);
+            const title = cleanText(item?.title, 120);
+            if (!Number.isInteger(page) || page < 1 || !title) return null;
+            return { page, title };
+        }).filter(Boolean)
+        : [];
+    const fragments = Array.isArray(value.fragments)
+        ? value.fragments.slice(0, MAX_SOURCE_FRAGMENTS).map(item => {
+            const page = Number(item?.page);
+            const heading = cleanText(item?.heading, 120);
+            const excerpt = cleanText(item?.excerpt, MAX_FRAGMENT_LENGTH);
+            if (!Number.isInteger(page) || page < 1 || !excerpt) return null;
+            return {
+                page,
+                heading: heading || null,
+                excerpt
+            };
+        }).filter(Boolean)
+        : [];
+    const pageCount = Number(value.pageCount);
+
+    if (!documentTitle && !headings.length && !fragments.length) return null;
+    return {
+        documentTitle: documentTitle || null,
+        headings,
+        fragments,
+        pageCount: Number.isInteger(pageCount) && pageCount > 0
+            ? Math.min(pageCount, MAX_PDF_PAGES)
+            : null
+    };
+}
+
+function pagesFromPdfContext(context) {
+    const pages = new Map();
+    const append = (pageNumber, text) => {
+        if (!text) return;
+        const current = pages.get(pageNumber) || [];
+        current.push(text);
+        pages.set(pageNumber, current);
+    };
+
+    if (context.documentTitle) append(1, context.documentTitle);
+    for (const heading of context.headings) {
+        append(heading.page, heading.title);
+    }
+    for (const fragment of context.fragments) {
+        append(fragment.page, fragment.excerpt);
+    }
+
+    return [...pages.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([pageNumber, values]) => ({
+            pageNumber,
+            text: values.join('\n')
+        }));
 }
 
 function stripPageCounter(line) {
@@ -552,6 +617,41 @@ function buildSourceContext({ pages, subtopics, indexEntries, headings }) {
     return context.filter(item => item.excerpt).slice(0, MAX_SOURCE_FRAGMENTS);
 }
 
+function buildDerivedSourceContext(pdfContext, subtopics) {
+    const unused = [...pdfContext.fragments];
+    const selected = [];
+
+    for (const subtopic of subtopics) {
+        const keywords = keywordsForSubtopic(subtopic.name)
+            .map(normalizeForMatch)
+            .filter(Boolean);
+        const matchIndex = unused.findIndex(fragment => {
+            const searchable = normalizeForMatch(
+                `${fragment.heading || ''} ${fragment.excerpt}`,
+                MAX_FRAGMENT_LENGTH + 120
+            );
+            return keywords.some(keyword => searchable.includes(keyword));
+        });
+        if (matchIndex < 0) continue;
+        const [fragment] = unused.splice(matchIndex, 1);
+        selected.push({
+            page: fragment.page,
+            subtopic: subtopic.name,
+            excerpt: fragment.excerpt
+        });
+    }
+
+    for (const fragment of unused) {
+        if (selected.length === MAX_SOURCE_FRAGMENTS) break;
+        selected.push({
+            page: fragment.page,
+            subtopic: fragment.heading,
+            excerpt: fragment.excerpt
+        });
+    }
+    return selected;
+}
+
 function findLocalCatalog(topic) {
     const normalizedTopic = normalizeForMatch(topic);
     return LOCAL_CATALOG.find(entry => entry.matches(normalizedTopic)) || null;
@@ -562,10 +662,22 @@ export function hasLocalCatalogForTopic(topic) {
 }
 
 function createLocalAnalysis(input, generationReason) {
-    const pages = normalizePdfPages(input);
-    const documentTitle = extractDocumentTitle(pages);
-    const indexEntries = extractIndexEntries(pages);
-    const headings = extractNumberedHeadings(cleanPdfPages(pages));
+    const pdfContext = normalizePdfContext(input.pdfContext);
+    const pages = pdfContext
+        ? pagesFromPdfContext(pdfContext)
+        : normalizePdfPages(input);
+    const documentTitle = pdfContext?.documentTitle ||
+        extractDocumentTitle(pages);
+    const indexEntries = pdfContext
+        ? []
+        : extractIndexEntries(pages);
+    const headings = pdfContext
+        ? pdfContext.headings.map(item => ({
+            number: null,
+            title: item.title,
+            page: item.page
+        }))
+        : extractNumberedHeadings(cleanPdfPages(pages));
     const corpus = buildCorpus({ documentTitle, indexEntries, headings, pages });
     const topic = deriveTopic({
         userTopic: input.topic,
@@ -575,12 +687,16 @@ function createLocalAnalysis(input, generationReason) {
     const catalog = findLocalCatalog(topic);
     const subtopics = pages.length
         ? deriveSubtopics({ topic, indexEntries, headings, corpus })
-        : uniqueSubtopics(catalog?.subtopics || [topic]);
+        : uniqueSubtopics(catalog?.subtopics || []);
     const analysisWarnings = [];
 
     if (!pages.length && !catalog) {
         analysisWarnings.push(
-            'El tema fue tomado del texto escrito. Revisa y edita los subtemas antes de continuar.'
+            'La IA no está disponible para proponer subtemas de este tema. Ingresa manualmente entre dos y cuatro subtemas o elige un tema de demostración.'
+        );
+    } else if (pages.length && subtopics.length < MIN_SUBTOPICS) {
+        analysisWarnings.push(
+            'La extracción local no encontró entre dos y cuatro subtemas útiles. Revisa el material, ingrésalos manualmente o reintenta cuando la IA esté disponible.'
         );
     } else if (pages.length && !indexEntries.length && !headings.length) {
         analysisWarnings.push(
@@ -600,19 +716,23 @@ function createLocalAnalysis(input, generationReason) {
         topic,
         subtopics,
         analysisMode: pages.length ? 'local_headings' : 'manual',
-        generationMode: catalog ? 'local_curated' : null,
+        generationMode: catalog && subtopics.length >= MIN_SUBTOPICS
+            ? 'local_curated'
+            : null,
         analysisWarnings,
-        sourceContext: buildSourceContext({
-            pages,
-            subtopics,
-            indexEntries,
-            headings
-        }),
+        sourceContext: pdfContext
+            ? buildDerivedSourceContext(pdfContext, subtopics)
+            : buildSourceContext({
+                pages,
+                subtopics,
+                indexEntries,
+                headings
+            }),
         documentStructure: {
             indexEntries,
             headings,
             estimatedLanguage: estimateLanguage(pages),
-            pageCount: pages.length
+            pageCount: pdfContext?.pageCount || pages.length
         }
     };
 }
@@ -662,7 +782,7 @@ export async function analyzeDiagnosticSource(
         localAnalysis.sourceContext.length
             ? `Fragmentos representativos y limitados:\n${formatSourceContext(localAnalysis.sourceContext)}`
             : '',
-        'Devuelve un tema educativo normalizado y entre uno y cuatro subtemas específicos.',
+        'Devuelve un tema educativo normalizado y entre dos y cuatro subtemas específicos.',
         'Formato: {"documentTitle":"título textual","topic":"tema educativo","subtopics":[{"name":"subtema"}]}.'
     ].filter(Boolean).join('\n\n');
 
@@ -774,7 +894,7 @@ export async function generateDiagnosticQuestions(
 ) {
     const normalizedSubtopics = uniqueSubtopics(subtopics);
     if (normalizedSubtopics.length < MIN_SUBTOPICS) {
-        throw new Error('Se requiere al menos un subtema confirmado.');
+        throw new Error('Se requieren entre dos y cuatro subtemas confirmados.');
     }
 
     const normalizedContext = normalizeSourceContext(sourceContext);
@@ -812,7 +932,14 @@ export async function generateDiagnosticQuestions(
             normalizedSubtopics,
             normalizedContext
         );
-        if (questions) {
+        const coveredConceptIds = questions
+            ? new Set(questions.map(question => question.subtopicConceptId))
+            : new Set();
+        const coversAllSubtopics = normalizedSubtopics.every(
+            subtopic => coveredConceptIds.has(subtopic.conceptId)
+        );
+
+        if (questions && coversAllSubtopics) {
             return {
                 questions,
                 generationMode: 'gemini',

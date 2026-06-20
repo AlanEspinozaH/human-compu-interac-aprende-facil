@@ -653,6 +653,8 @@ export function createSessionRepository(database) {
         const stages = getStages.all(session.id).map(mapStage);
         const diagnosticStage = stages.find(stage => stage.id === 'diagnostic');
         const diagnosticAttempt = getDiagnosticAttempt.get(session.id);
+        const diagnosticCompleted = diagnosticStage?.status === 'completed' ||
+            Boolean(diagnosticAttempt?.completed_at);
         const diagnosticQuestions = diagnosticAttempt
             ? getDiagnosticQuestions.all(session.id).map(question => ({
                 id: question.id,
@@ -663,11 +665,16 @@ export function createSessionRepository(database) {
                 text: question.question_text,
                 options: parseJson(question.options_json, []),
                 answer: question.answer_json
-                    ? {
-                        ...parseJson(question.answer_json, {}),
-                        isCorrect: Boolean(question.is_correct),
-                        answeredAt: question.answered_at
-                    }
+                    ? (() => {
+                        const storedAnswer = parseJson(question.answer_json, {});
+                        return {
+                            ...storedAnswer,
+                            ...(diagnosticCompleted
+                                ? { isCorrect: Boolean(question.is_correct) }
+                                : {}),
+                            answeredAt: question.answered_at
+                        };
+                    })()
                     : null
             }))
             : [];

@@ -19,7 +19,7 @@ import {
 
 
 const app = express();
-const PORT = 3001;
+const PORT = Number(process.env.PORT || 3001);
 const sessionRepository = createSessionRepository(db);
 
 const __filename = fileURLToPath(import.meta.url);
@@ -202,44 +202,86 @@ function validateDiagnosticAnalysis(body) {
     }
 
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
-    const legacyText = typeof body.pdfText === 'string' ? body.pdfText.trim() : '';
-    const pdfPages = [];
-    let totalLength = 0;
-
-    if (body.pdfPages !== undefined && !Array.isArray(body.pdfPages)) {
-        return { error: 'Las páginas del PDF deben enviarse como una lista.' };
-    }
-    for (const [index, page] of (body.pdfPages || []).entries()) {
-        if (!page || typeof page !== 'object' || Array.isArray(page)) {
-            return { error: 'Una página extraída del PDF no es válida.' };
-        }
-        const pageNumber = Number(page.pageNumber ?? index + 1);
-        const pageText = typeof page.text === 'string' ? page.text.trim() : '';
-        if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageText.length > 5000) {
-            return { error: 'Una página extraída del PDF excede los límites permitidos.' };
-        }
-        totalLength += pageText.length;
-        if (totalLength > 36000) {
-            return { error: 'El texto extraído del PDF excede el límite permitido.' };
-        }
-        if (pageText) pdfPages.push({ pageNumber, text: pageText });
+    const forbiddenPdfFields = [
+        'pdfText', 'pdfPages', 'file', 'data', 'bytes', 'base64', 'blob'
+    ];
+    if (forbiddenPdfFields.some(field => Object.hasOwn(body, field))) {
+        return {
+            error: 'Envía únicamente título, encabezados y fragmentos derivados del PDF.'
+        };
     }
 
-    if (!topic && !legacyText && !pdfPages.length) {
+    let pdfContext = null;
+    if (body.pdfContext !== undefined) {
+        const input = body.pdfContext;
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+            return { error: 'El contexto derivado del PDF no es válido.' };
+        }
+        const documentTitle = typeof input.documentTitle === 'string'
+            ? input.documentTitle.trim()
+            : '';
+        if (documentTitle.length > 160) {
+            return { error: 'El título del PDF excede el límite permitido.' };
+        }
+        if (!Array.isArray(input.headings) || input.headings.length > 16) {
+            return { error: 'Los encabezados derivados del PDF no son válidos.' };
+        }
+        const headings = input.headings.map(item => {
+            const page = Number(item?.page);
+            const title = typeof item?.title === 'string'
+                ? item.title.trim()
+                : '';
+            if (!Number.isInteger(page) || page < 1 || !title ||
+                title.length > 120) return null;
+            return { page, title };
+        });
+        if (headings.some(item => !item)) {
+            return { error: 'Un encabezado derivado del PDF no es válido.' };
+        }
+        if (!Array.isArray(input.fragments) || input.fragments.length > 6) {
+            return { error: 'Los fragmentos derivados del PDF no son válidos.' };
+        }
+        const fragments = input.fragments.map(item => {
+            const page = Number(item?.page);
+            const heading = typeof item?.heading === 'string'
+                ? item.heading.trim().slice(0, 120)
+                : null;
+            const excerpt = typeof item?.excerpt === 'string'
+                ? item.excerpt.trim()
+                : '';
+            if (!Number.isInteger(page) || page < 1 || !excerpt ||
+                excerpt.length > 700) return null;
+            return { page, heading: heading || null, excerpt };
+        });
+        if (fragments.some(item => !item)) {
+            return { error: 'Un fragmento derivado del PDF no es válido.' };
+        }
+        const pageCount = Number(input.pageCount);
+        if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > 80) {
+            return { error: 'El número de páginas procesadas no es válido.' };
+        }
+        if (!documentTitle && !headings.length && !fragments.length) {
+            return { error: 'El PDF no produjo contenido derivado útil.' };
+        }
+        pdfContext = {
+            documentTitle: documentTitle || null,
+            headings,
+            fragments,
+            pageCount
+        };
+    }
+
+    if (!topic && !pdfContext) {
         return { error: 'Escribe un tema o adjunta un PDF con texto.' };
     }
     if (topic.length > 300) {
         return { error: 'El tema excede 300 caracteres.' };
     }
-    if (legacyText.length > 36000) {
-        return { error: 'El texto extraído del PDF excede el límite permitido.' };
-    }
 
     return {
         value: {
             topic,
-            pdfPages,
-            ...(legacyText ? { pdfText: legacyText } : {})
+            ...(pdfContext ? { pdfContext } : {})
         }
     };
 }
@@ -251,10 +293,13 @@ function validateDiagnosticStart(body) {
     if (!Array.isArray(body.subtopics)) {
         return { error: 'Los subtemas confirmados son obligatorios.' };
     }
+    if (body.subtopics.length > 4) {
+        return { error: 'Confirma entre dos y cuatro subtemas.' };
+    }
 
     const subtopics = normalizeConfirmedSubtopics(body.subtopics);
-    if (subtopics.length < 1 || subtopics.length > 4) {
-        return { error: 'Confirma entre uno y cuatro subtemas.' };
+    if (subtopics.length < 2 || subtopics.length > 4) {
+        return { error: 'Confirma entre dos y cuatro subtemas.' };
     }
 
     if (body.sourceContext !== undefined && !Array.isArray(body.sourceContext)) {
@@ -440,28 +485,21 @@ app.post('/api/sessions/:sessionId/diagnostic/start', async (req, res) => {
                 generationReason: generated.generationReason
             }
         );
-        const questionSources = generated.questions
-            .map((question, index) => ({
-                position: index + 1,
-                subtopicConceptId: question.subtopicConceptId,
-                page: question.sourcePage || null,
-                evidence: question.evidence || null
-            }))
-            .filter(item => item.page && item.evidence);
+        const progressAfterStart = { ...existingDiagnosticProgress };
+        delete progressAfterStart.analysisDraft;
         session = sessionRepository.update(req.params.sessionId, {
             stage: {
                 id: 'diagnostic',
                 status: 'in_progress',
                 progress: {
-                    ...existingDiagnosticProgress,
+                    ...progressAfterStart,
                     confirmedSubtopics: validation.value.subtopics,
                     totalQuestions: generated.questions.length,
                     answeredCount: 0,
                     generationMode: generated.generationMode,
                     ...(generated.generationReason
                         ? { generationReason: generated.generationReason }
-                        : {}),
-                    ...(questionSources.length ? { questionSources } : {})
+                        : {})
                 }
             }
         });
