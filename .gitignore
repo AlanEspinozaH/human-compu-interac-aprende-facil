@@ -40,3 +40,6 @@ Thumbs.db
 dist/
 build/
 .cache/
+
+# Configuración local de Codex
+.codex/
