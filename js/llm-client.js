@@ -21,17 +21,29 @@ export class LLMClient {
 
         const payload = await response.json().catch(() => null);
         if (!response.ok || !payload?.ok) {
-            throw new Error(
+            const error = new Error(
                 payload?.error || 'No se pudo completar la solicitud al backend.'
             );
+            error.status = response.status;
+            error.code = payload?.code || null;
+            error.generationReason = payload?.generationReason || null;
+            throw error;
         }
         return payload;
     }
 
-    async analyzeDiagnostic({ topic, pdfText }) {
+    async getDiagnosticCapabilities(topic = '') {
+        const query = new URLSearchParams({ topic }).toString();
+        const payload = await this.requestJson(
+            `/diagnostic/capabilities?${query}`
+        );
+        return payload.capabilities;
+    }
+
+    async analyzeDiagnostic({ topic, pdfPages }) {
         const payload = await this.requestJson('/diagnostic/analyze', {
             method: 'POST',
-            body: JSON.stringify({ topic, pdfText })
+            body: JSON.stringify({ topic, pdfPages })
         });
         return payload.analysis;
     }
@@ -69,12 +81,12 @@ export class LLMClient {
         return payload.session;
     }
 
-    async startDiagnostic(sessionId, { subtopics, sourceText }) {
+    async startDiagnostic(sessionId, { subtopics, sourceContext }) {
         const payload = await this.requestJson(
             `/sessions/${encodeURIComponent(sessionId)}/diagnostic/start`,
             {
                 method: 'POST',
-                body: JSON.stringify({ subtopics, sourceText })
+                body: JSON.stringify({ subtopics, sourceContext })
             }
         );
         return payload.session;
@@ -87,6 +99,14 @@ export class LLMClient {
                 method: 'POST',
                 body: JSON.stringify(answer)
             }
+        );
+        return payload.session;
+    }
+
+    async resetSessionProgress(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/progress`,
+            { method: 'DELETE' }
         );
         return payload.session;
     }

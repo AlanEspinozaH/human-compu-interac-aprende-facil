@@ -968,7 +968,9 @@ body {
 
 .stage-button:focus-visible,
 .node-dialog-close:focus-visible,
-#btn-reset:focus-visible {
+#btn-reset:focus-visible,
+#btn-route-reset:focus-visible,
+#btn-new-topic:focus-visible {
     outline: 3px solid #ffffff;
     outline-offset: 3px;
 }
@@ -1161,8 +1163,10 @@ body {
 
 .diagnostic-help,
 .diagnostic-question-progress,
+.diagnostic-source,
 .diagnostic-subtopic,
-.diagnostic-next {
+.diagnostic-next,
+.diagnostic-clarification {
     color: #cbd5e1;
     font-size: 0.88rem;
     line-height: 1.5;
@@ -1170,6 +1174,64 @@ body {
 
 .diagnostic-question-progress {
     font-weight: 800;
+}
+
+.diagnostic-source {
+    width: fit-content;
+    padding: 4px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #dbeafe;
+}
+
+.diagnostic-readonly {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    background: rgba(3, 6, 20, 0.28);
+}
+
+.diagnostic-readonly-label {
+    color: #f5f7ff;
+    font-size: 0.82rem;
+    font-weight: 800;
+}
+
+.diagnostic-readonly p {
+    margin: 0;
+    color: #e2e8f0;
+    line-height: 1.45;
+}
+
+.diagnostic-warnings {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 10px 12px 10px 30px;
+    border-left: 3px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
+    color: #fde68a;
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+
+.diagnostic-generation-warning {
+    margin: 0;
+    padding: 11px 12px;
+    border: 1px solid rgba(248, 113, 113, 0.5);
+    border-radius: 9px;
+    background: rgba(127, 29, 29, 0.26);
+    color: #fecaca;
+    line-height: 1.5;
+}
+
+.diagnostic-clarification {
+    padding: 10px 12px;
+    border-left: 3px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
 }
 
 .diagnostic-subtopic {
@@ -1215,9 +1277,14 @@ body {
 
 .diagnostic-actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px;
     margin-top: 4px;
+}
+
+.diagnostic-confirm-actions {
+    align-items: center;
 }
 
 .diagnostic-primary,
@@ -1245,6 +1312,10 @@ body {
 .diagnostic-secondary:disabled {
     cursor: wait;
     opacity: 0.55;
+}
+
+#diagnostic-confirm:disabled {
+    cursor: not-allowed;
 }
 
 .diagnostic-primary:focus-visible,
@@ -1280,6 +1351,10 @@ body {
     line-height: 1.4;
 }
 
+#diagnostic-continue {
+    justify-self: end;
+}
+
 .stage-placeholder {
     margin-top: 18px;
     padding: 14px;
@@ -1309,7 +1384,33 @@ body {
         flex-direction: column;
     }
 
-    .diagnostic-actions button {
+    .diagnostic-actions button,
+    #diagnostic-continue {
         width: 100%;
+    }
+
+    #diagnostic-continue {
+        justify-self: stretch;
+    }
+}
+
+@media (max-width: 768px) {
+    #header {
+        min-height: 132px;
+        align-items: flex-start;
+    }
+
+    #controls {
+        width: 100%;
+        gap: 6px;
+    }
+
+    #controls .control-btn {
+        padding: 7px 9px;
+        font-size: 0.76rem;
+    }
+
+    #canvas-container {
+        top: 132px;
     }
 }

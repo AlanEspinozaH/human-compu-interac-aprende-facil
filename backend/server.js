@@ -10,8 +10,10 @@ import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
 import { createSessionRepository } from './repositories/sessions.js';
 import {
     analyzeDiagnosticSource,
+    DiagnosticGenerationUnavailableError,
     DIAGNOSTIC_QUESTION_COUNT,
     generateDiagnosticQuestions,
+    hasLocalCatalogForTopic,
     normalizeConfirmedSubtopics
 } from './services/diagnostic.js';
 
@@ -200,18 +202,46 @@ function validateDiagnosticAnalysis(body) {
     }
 
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
-    const pdfText = typeof body.pdfText === 'string' ? body.pdfText.trim() : '';
-    if (!topic && !pdfText) {
+    const legacyText = typeof body.pdfText === 'string' ? body.pdfText.trim() : '';
+    const pdfPages = [];
+    let totalLength = 0;
+
+    if (body.pdfPages !== undefined && !Array.isArray(body.pdfPages)) {
+        return { error: 'Las páginas del PDF deben enviarse como una lista.' };
+    }
+    for (const [index, page] of (body.pdfPages || []).entries()) {
+        if (!page || typeof page !== 'object' || Array.isArray(page)) {
+            return { error: 'Una página extraída del PDF no es válida.' };
+        }
+        const pageNumber = Number(page.pageNumber ?? index + 1);
+        const pageText = typeof page.text === 'string' ? page.text.trim() : '';
+        if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageText.length > 5000) {
+            return { error: 'Una página extraída del PDF excede los límites permitidos.' };
+        }
+        totalLength += pageText.length;
+        if (totalLength > 36000) {
+            return { error: 'El texto extraído del PDF excede el límite permitido.' };
+        }
+        if (pageText) pdfPages.push({ pageNumber, text: pageText });
+    }
+
+    if (!topic && !legacyText && !pdfPages.length) {
         return { error: 'Escribe un tema o adjunta un PDF con texto.' };
     }
     if (topic.length > 300) {
         return { error: 'El tema excede 300 caracteres.' };
     }
-    if (pdfText.length > 12000) {
+    if (legacyText.length > 36000) {
         return { error: 'El texto extraído del PDF excede el límite permitido.' };
     }
 
-    return { value: { topic, pdfText } };
+    return {
+        value: {
+            topic,
+            pdfPages,
+            ...(legacyText ? { pdfText: legacyText } : {})
+        }
+    };
 }
 
 function validateDiagnosticStart(body) {
@@ -227,14 +257,24 @@ function validateDiagnosticStart(body) {
         return { error: 'Confirma entre uno y cuatro subtemas.' };
     }
 
-    const sourceText = typeof body.sourceText === 'string'
-        ? body.sourceText.trim()
-        : '';
-    if (sourceText.length > 12000) {
-        return { error: 'El texto de apoyo excede el límite permitido.' };
+    if (body.sourceContext !== undefined && !Array.isArray(body.sourceContext)) {
+        return { error: 'La evidencia del documento debe enviarse como una lista.' };
     }
+    const sourceContext = (body.sourceContext || []).slice(0, 6)
+        .map(item => {
+            const page = Number(item?.page);
+            const excerpt = typeof item?.excerpt === 'string'
+                ? item.excerpt.trim().slice(0, 700)
+                : '';
+            const subtopic = typeof item?.subtopic === 'string'
+                ? item.subtopic.trim().slice(0, 120)
+                : null;
+            if (!Number.isInteger(page) || page < 1 || !excerpt) return null;
+            return { page, excerpt, subtopic };
+        })
+        .filter(Boolean);
 
-    return { value: { subtopics, sourceText } };
+    return { value: { subtopics, sourceContext } };
 }
 
 function validateDiagnosticAnswer(body) {
@@ -258,6 +298,22 @@ function validateDiagnosticAnswer(body) {
         }
     };
 }
+
+app.get('/api/diagnostic/capabilities', (req, res) => {
+    const topic = typeof req.query.topic === 'string'
+        ? req.query.topic.trim()
+        : '';
+    if (topic.length > 300) {
+        return res.status(400).json({ ok: false, error: 'El tema excede 300 caracteres.' });
+    }
+    return res.json({
+        ok: true,
+        capabilities: {
+            aiGenerationAvailable: isGeminiConfigured(),
+            localCatalogAvailable: hasLocalCatalogForTopic(topic)
+        }
+    });
+});
 
 app.post('/api/diagnostic/analyze', async (req, res) => {
     const validation = validateDiagnosticAnalysis(req.body);
@@ -352,26 +408,86 @@ app.post('/api/sessions/:sessionId/diagnostic/start', async (req, res) => {
         });
     }
 
+    const existingDiagnosticProgress = existing.stages
+        ?.find(stage => stage.id === 'diagnostic')?.progress || {};
+    sessionRepository.update(req.params.sessionId, {
+        stage: {
+            id: 'diagnostic',
+            status: 'available',
+            progress: {
+                ...existingDiagnosticProgress,
+                confirmedSubtopics: validation.value.subtopics
+            }
+        }
+    });
+
     try {
         const generated = await generateDiagnosticQuestions({
             topic: existing.topic,
             subtopics: validation.value.subtopics,
-            sourceText: validation.value.sourceText
+            sourceContext: validation.value.sourceContext
         });
         if (generated.questions.length !== DIAGNOSTIC_QUESTION_COUNT) {
             throw new Error('La generación no produjo cuatro preguntas.');
         }
 
-        const session = sessionRepository.startDiagnostic(
+        let session = sessionRepository.startDiagnostic(
             req.params.sessionId,
             {
                 subtopics: validation.value.subtopics,
                 questions: generated.questions,
-                generationMode: generated.mode
+                generationMode: generated.generationMode,
+                generationReason: generated.generationReason
             }
         );
+        const questionSources = generated.questions
+            .map((question, index) => ({
+                position: index + 1,
+                subtopicConceptId: question.subtopicConceptId,
+                page: question.sourcePage || null,
+                evidence: question.evidence || null
+            }))
+            .filter(item => item.page && item.evidence);
+        session = sessionRepository.update(req.params.sessionId, {
+            stage: {
+                id: 'diagnostic',
+                status: 'in_progress',
+                progress: {
+                    ...existingDiagnosticProgress,
+                    confirmedSubtopics: validation.value.subtopics,
+                    totalQuestions: generated.questions.length,
+                    answeredCount: 0,
+                    generationMode: generated.generationMode,
+                    ...(generated.generationReason
+                        ? { generationReason: generated.generationReason }
+                        : {}),
+                    ...(questionSources.length ? { questionSources } : {})
+                }
+            }
+        });
         return res.status(201).json({ ok: true, session });
     } catch (error) {
+        if (error instanceof DiagnosticGenerationUnavailableError) {
+            sessionRepository.update(req.params.sessionId, {
+                stage: {
+                    id: 'diagnostic',
+                    status: 'available',
+                    progress: {
+                        ...existingDiagnosticProgress,
+                        confirmedSubtopics: validation.value.subtopics,
+                        generationMode: null,
+                        generationReason: error.generationReason
+                    }
+                }
+            });
+            return res.status(error.status).json({
+                ok: false,
+                code: error.code,
+                error: error.message,
+                generationReason: error.generationReason
+            });
+        }
+
         console.error('Fallo controlado al iniciar Diagnostica.', {
             reason: error.message
         });
@@ -389,13 +505,31 @@ app.post('/api/sessions/:sessionId/diagnostic/answers', (req, res) => {
     }
 
     try {
-        const session = sessionRepository.answerDiagnostic(
+        const beforeAnswer = sessionRepository.getById(req.params.sessionId);
+        const preservedProgress = beforeAnswer?.stages
+            ?.find(stage => stage.id === 'diagnostic')?.progress || {};
+        let session = sessionRepository.answerDiagnostic(
             req.params.sessionId,
             validation.value.questionId,
             validation.value
         );
         if (!session) {
             return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        const diagnosticStage = session.stages
+            ?.find(stage => stage.id === 'diagnostic');
+        if (diagnosticStage?.status === 'completed' &&
+            Object.keys(preservedProgress).length) {
+            session = sessionRepository.update(req.params.sessionId, {
+                stage: {
+                    id: 'diagnostic',
+                    status: 'completed',
+                    progress: {
+                        ...preservedProgress,
+                        ...diagnosticStage.progress
+                    }
+                }
+            });
         }
         return res.json({ ok: true, session });
     } catch (error) {

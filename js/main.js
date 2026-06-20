@@ -170,10 +170,12 @@ class LearningConstellationsApp {
         this.voiceProfiles = [];
         this.progress = this.createEmptyProgress();
         this.currentPdfText = '';
+        this.currentDiagnosticPdfPages = [];
         this.currentPdfMetadata = null;
         this.currentSession = null;
         this.detectedAnalysis = null;
         this.diagnosticBusy = false;
+        this.preparingNewTopic = false;
         this.dialogTrigger = null;
 
         this.init();
@@ -409,6 +411,12 @@ class LearningConstellationsApp {
         document.getElementById('btn-reset').addEventListener('click', () => {
             this.resetCamera();
         });
+        document.getElementById('btn-route-reset').addEventListener('click', () => {
+            this.resetActiveRoute();
+        });
+        document.getElementById('btn-new-topic').addEventListener('click', () => {
+            this.prepareNewTopic();
+        });
 
         document.querySelectorAll('[data-node-id]').forEach(button => {
             button.addEventListener('click', () => {
@@ -427,10 +435,22 @@ class LearningConstellationsApp {
             this.showDiagnosticSection('diagnostic-source-form');
             document.getElementById('diagnostic-topic').focus();
         });
+        document.getElementById('diagnostic-save-draft')
+            .addEventListener('click', () => this.saveDiagnosticDraft());
+        document.getElementById('diagnostic-demo-topic')
+            .addEventListener('click', () => this.chooseDiagnosticDemoTopic());
+        document.getElementById('diagnostic-confirmed-topic')
+            .addEventListener('input', () => this.markDiagnosticAnalysisManual(true));
+        document.getElementById('diagnostic-subtopics')
+            .addEventListener('input', () => this.markDiagnosticAnalysisManual(false));
         document.getElementById('diagnostic-question-form')
             .addEventListener('submit', event => this.handleDiagnosticAnswer(event, false));
         document.getElementById('diagnostic-unknown').addEventListener('click', event => {
             this.handleDiagnosticAnswer(event, true);
+        });
+        document.getElementById('diagnostic-continue').addEventListener('click', event => {
+            const node = this.constellation.findNodeById('reinforcement');
+            if (node) this.selectNode(node, event.currentTarget);
         });
 
         const dialog = document.getElementById('node-dialog');
@@ -479,6 +499,14 @@ class LearningConstellationsApp {
     }
 
     getStage(stageId) {
+        if (this.preparingNewTopic) {
+            return {
+                id: stageId,
+                status: stageId === 'diagnostic' ? 'available' : 'locked',
+                progress: {}
+            };
+        }
+
         return this.currentSession?.stages?.find(stage => stage.id === stageId)
             || {
                 id: stageId,
@@ -546,7 +574,7 @@ class LearningConstellationsApp {
         placeholder.classList.remove('hidden');
         if (data.id === 'reinforcement' && !data.locked) {
             placeholder.textContent =
-                'Refuerza ya está disponible. Su contenido adaptativo se implementará en la fase 7.';
+                'Refuerza está disponible. En este prototipo, el contenido personalizado se mostrará aquí en una siguiente entrega.';
         } else if (data.id === 'assessment') {
             placeholder.textContent =
                 'Demuestra permanece bloqueado hasta completar Refuerza. No se puede omitir esa etapa.';
@@ -591,19 +619,64 @@ class LearningConstellationsApp {
     }
 
     renderDiagnosticWorkflow() {
+        if (this.preparingNewTopic) {
+            this.showDiagnosticSection('diagnostic-source-form');
+            return;
+        }
+
         const diagnosticStage = this.getStage('diagnostic');
         if (diagnosticStage.status === 'completed') {
             this.renderDiagnosticSummary();
             return;
         }
-
         if (this.currentSession?.status === 'diagnostic_in_progress') {
             this.renderDiagnosticQuestion();
             return;
         }
-
         if (this.detectedAnalysis) {
-            this.showDiagnosticSection('diagnostic-confirm-form');
+            this.renderDiagnosticConfirmation();
+            return;
+        }
+
+        const draft = diagnosticStage.progress?.analysisDraft;
+        if (this.currentSession?.status === 'diagnostic_pending' && draft) {
+            this.detectedAnalysis = {
+                documentTitle: draft.documentTitle || null,
+                topic: draft.topic || this.currentSession.topic || '',
+                subtopics: Array.isArray(draft.subtopics) ? draft.subtopics : [],
+                analysisMode: draft.analysisMode || 'manual',
+                generationMode: draft.generationMode || null,
+                analysisWarnings: Array.isArray(draft.analysisWarnings)
+                    ? draft.analysisWarnings
+                    : [],
+                sourceContext: Array.isArray(draft.sourceContext)
+                    ? draft.sourceContext
+                    : [],
+                documentStructure: draft.documentStructure || {}
+            };
+            if (this.currentSession.source?.type === 'pdf') {
+                this.currentPdfMetadata = this.currentSession.source;
+                document.getElementById('diagnostic-pdf-status').textContent =
+                    `PDF asociado: ${this.currentSession.source.name || 'documento PDF'}. ` +
+                    'Se restauraron metadatos y fragmentos derivados.';
+            }
+            this.renderDiagnosticConfirmation();
+            return;
+        }
+
+        const confirmedSubtopics = diagnosticStage.progress?.confirmedSubtopics;
+        if (this.currentSession?.status === 'diagnostic_pending' &&
+            Array.isArray(confirmedSubtopics) && confirmedSubtopics.length) {
+            this.detectedAnalysis = {
+                documentTitle: null,
+                topic: this.currentSession.topic || '',
+                subtopics: confirmedSubtopics,
+                analysisMode: 'manual',
+                generationMode: diagnosticStage.progress?.generationMode || null,
+                analysisWarnings: [],
+                sourceContext: []
+            };
+            this.renderDiagnosticConfirmation();
             return;
         }
 
@@ -612,6 +685,95 @@ class LearningConstellationsApp {
             document.getElementById('diagnostic-topic').value =
                 this.currentSession.topic || '';
         }
+    }
+
+    getAnalysisOriginLabel(mode) {
+        if (mode === 'gemini') return 'Sugerido con IA';
+        if (mode === 'local_headings') {
+            return 'Sugerido mediante análisis del documento';
+        }
+        return 'Editado manualmente';
+    }
+
+    renderDiagnosticConfirmation() {
+        if (!this.detectedAnalysis) return;
+        const analysis = this.detectedAnalysis;
+        document.getElementById('diagnostic-confirmed-topic').value =
+            analysis.topic || '';
+        document.getElementById('diagnostic-subtopics').value =
+            (analysis.subtopics || []).map(item => item.name).join('\n');
+        document.getElementById('diagnostic-subtopics-help').textContent =
+            'Escribe un subtema por línea. Confirma entre uno y cuatro.';
+
+        const titleGroup = document.getElementById(
+            'diagnostic-document-title-group'
+        );
+        const title = document.getElementById('diagnostic-document-title');
+        title.textContent = analysis.documentTitle || '';
+        titleGroup.classList.toggle('hidden', !analysis.documentTitle);
+        document.getElementById('diagnostic-analysis-origin').textContent =
+            this.getAnalysisOriginLabel(analysis.analysisMode);
+
+        const warnings = document.getElementById('diagnostic-analysis-warnings');
+        warnings.innerHTML = '';
+        for (const warning of analysis.analysisWarnings || []) {
+            const item = document.createElement('li');
+            item.textContent = warning;
+            warnings.appendChild(item);
+        }
+        warnings.classList.toggle('hidden', !warnings.children.length);
+        document.getElementById('diagnostic-draft-status').textContent = '';
+        this.applyDiagnosticGenerationAvailability();
+        this.showDiagnosticSection('diagnostic-confirm-form');
+    }
+
+    applyDiagnosticGenerationAvailability() {
+        const mode = this.detectedAnalysis?.generationMode || null;
+        const warning = document.getElementById(
+            'diagnostic-generation-warning'
+        );
+        const demoButton = document.getElementById('diagnostic-demo-topic');
+        const confirmButton = document.getElementById('diagnostic-confirm');
+        const unavailable = !mode;
+
+        warning.textContent = unavailable
+            ? 'La generación con IA no está disponible y este tema no pertenece al catálogo local. Puedes guardar el borrador, volver o elegir un tema de demostración.'
+            : '';
+        warning.classList.toggle('hidden', !unavailable);
+        demoButton.classList.toggle('hidden', !unavailable);
+        confirmButton.disabled = this.diagnosticBusy || unavailable;
+    }
+
+    markDiagnosticAnalysisManual(checkTopicCapability) {
+        if (!this.detectedAnalysis) return;
+        this.detectedAnalysis.analysisMode = 'manual';
+        document.getElementById('diagnostic-analysis-origin').textContent =
+            this.getAnalysisOriginLabel('manual');
+        if (!checkTopicCapability) return;
+        clearTimeout(this.diagnosticCapabilityTimer);
+        this.diagnosticCapabilityTimer = setTimeout(() => {
+            this.refreshDiagnosticCapabilities();
+        }, 250);
+    }
+
+    async refreshDiagnosticCapabilities() {
+        if (!this.detectedAnalysis) return;
+        const topic = document.getElementById('diagnostic-confirmed-topic')
+            .value.trim();
+        if (!topic) {
+            this.detectedAnalysis.generationMode = null;
+            this.applyDiagnosticGenerationAvailability();
+            return;
+        }
+        try {
+            const capabilities = await this.llm.getDiagnosticCapabilities(topic);
+            this.detectedAnalysis.generationMode = capabilities.aiGenerationAvailable
+                ? 'gemini'
+                : (capabilities.localCatalogAvailable ? 'local_curated' : null);
+        } catch {
+            this.detectedAnalysis.generationMode = null;
+        }
+        this.applyDiagnosticGenerationAvailability();
     }
 
     clearDiagnosticError() {
@@ -630,18 +792,20 @@ class LearningConstellationsApp {
         this.diagnosticBusy = busy;
         [
             'diagnostic-analyze',
-            'diagnostic-confirm',
+            'diagnostic-save-draft',
+            'diagnostic-demo-topic',
             'diagnostic-answer',
             'diagnostic-unknown'
         ].forEach(id => {
             document.getElementById(id).disabled = busy;
         });
+        this.applyDiagnosticGenerationAvailability();
     }
 
     async handleDiagnosticPdfUpload(event) {
         const file = event.target.files?.[0];
         const status = document.getElementById('diagnostic-pdf-status');
-        this.currentPdfText = '';
+        this.currentDiagnosticPdfPages = [];
         this.currentPdfMetadata = null;
 
         if (!file) {
@@ -667,27 +831,24 @@ class LearningConstellationsApp {
             const pdf = await pdfjsLib.getDocument({
                 data: arrayBuffer.slice(0)
             }).promise;
-            const pages = [];
+            const extractedPages = [];
 
             for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
                 const page = await pdf.getPage(pageNumber);
                 const content = await page.getTextContent();
-                const text = content.items
-                    .map(item => item.str)
-                    .join(' ')
-                    .replace(/\s+/g, ' ')
-                    .trim();
-                if (text) pages.push(`Página ${pageNumber}: ${text}`);
+                const text = this.extractDiagnosticPdfPageText(content.items);
+                if (text) extractedPages.push({ pageNumber, text });
             }
 
-            const extracted = pages.join('\n\n').trim();
-            if (!extracted) {
+            if (!extractedPages.length) {
                 status.textContent =
                     'No se encontró texto seleccionable. Usa un PDF que no sea sólo una imagen.';
                 return;
             }
 
-            this.currentPdfText = extracted.slice(0, 12000);
+            this.currentDiagnosticPdfPages = this.selectDiagnosticPdfPages(
+                extractedPages
+            );
             this.currentPdfMetadata = {
                 type: 'pdf',
                 name: file.name,
@@ -695,11 +856,59 @@ class LearningConstellationsApp {
                 hash
             };
             status.textContent =
-                `PDF listo: ${pdf.numPages} página(s). Sólo se guardarán metadatos y resultados derivados.`;
+                `PDF listo: ${pdf.numPages} página(s). Se conservaron límites de página y sólo se enviarán fragmentos seleccionados.`;
         } catch (error) {
             console.error('No se pudo extraer el PDF:', error);
             status.textContent = 'No se pudo leer el PDF seleccionado.';
         }
+    }
+
+    extractDiagnosticPdfPageText(items) {
+        let text = '';
+        for (const item of items) {
+            const value = String(item?.str || '').trim();
+            if (value) text += `${value}${item.hasEOL ? '\n' : ' '}`;
+            else if (item?.hasEOL) text += '\n';
+        }
+        return text
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/[ \t]{2,}/g, ' ')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+    }
+
+    selectDiagnosticPdfPages(pages) {
+        const seen = new Set();
+        const uniquePages = pages.filter(page => {
+            const signature = page.text
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 600)
+                .toLocaleLowerCase('es');
+            if (!signature || seen.has(signature)) return false;
+            seen.add(signature);
+            return true;
+        });
+        const scored = uniquePages.map((page, index) => ({
+            ...page,
+            score:
+                (/\b(?:índice|indice|contenido|contenidos|sommario)\b/i.test(page.text) ? 120 : 0) +
+                (/^\s*\d+(?:\.\d+)*\s+[\p{Lu}¿¡]/mu.test(page.text) ? 100 : 0) +
+                (index < 6 ? 80 - index : 0)
+        })).sort((left, right) =>
+            right.score - left.score || left.pageNumber - right.pageNumber
+        );
+
+        const selected = [];
+        let remaining = 36000;
+        for (const page of scored) {
+            if (remaining <= 0 || selected.length === 24) break;
+            const text = page.text.slice(0, Math.min(5000, remaining));
+            if (!text) continue;
+            selected.push({ pageNumber: page.pageNumber, text });
+            remaining -= text.length;
+        }
+        return selected.sort((left, right) => left.pageNumber - right.pageNumber);
     }
 
     async hashArrayBuffer(arrayBuffer) {
@@ -713,9 +922,12 @@ class LearningConstellationsApp {
     async handleDiagnosticAnalyze(event) {
         event.preventDefault();
         if (this.diagnosticBusy) return;
-
         const topic = document.getElementById('diagnostic-topic').value.trim();
-        if (!topic && !this.currentPdfText) {
+        await this.runDiagnosticAnalysis(topic);
+    }
+
+    async runDiagnosticAnalysis(topic) {
+        if (!topic && !this.currentDiagnosticPdfPages.length) {
             this.showDiagnosticError('Escribe un tema o adjunta un PDF con texto.');
             return;
         }
@@ -725,19 +937,127 @@ class LearningConstellationsApp {
         try {
             this.detectedAnalysis = await this.llm.analyzeDiagnostic({
                 topic,
-                pdfText: this.currentPdfText
+                pdfPages: this.currentDiagnosticPdfPages
             });
-            document.getElementById('diagnostic-confirmed-topic').value =
-                this.detectedAnalysis.topic;
-            document.getElementById('diagnostic-subtopics').value =
-                this.detectedAnalysis.subtopics.map(item => item.name).join('\n');
-            this.showDiagnosticSection('diagnostic-confirm-form');
+            this.renderDiagnosticConfirmation();
+            await this.saveDiagnosticDraft({ silent: true, manageBusy: false });
             document.getElementById('diagnostic-confirmed-topic').focus();
         } catch (error) {
             this.showDiagnosticError(error.message);
         } finally {
             this.setDiagnosticBusy(false);
         }
+    }
+
+    getDiagnosticDraftSubtopics() {
+        const seen = new Set();
+        return document.getElementById('diagnostic-subtopics').value
+            .split('\n')
+            .map(value => value.trim())
+            .filter(name => {
+                const signature = name.toLocaleLowerCase('es');
+                if (!name || seen.has(signature)) return false;
+                seen.add(signature);
+                return true;
+            })
+            .slice(0, 4)
+            .map(name => ({ name }));
+    }
+
+    syncDiagnosticAnalysisFromForm() {
+        if (!this.detectedAnalysis) return;
+        this.detectedAnalysis.topic = document
+            .getElementById('diagnostic-confirmed-topic').value.trim();
+        this.detectedAnalysis.subtopics = this.getDiagnosticDraftSubtopics();
+    }
+
+    buildDiagnosticDraft() {
+        this.syncDiagnosticAnalysisFromForm();
+        const analysis = this.detectedAnalysis || {};
+        return {
+            documentTitle: analysis.documentTitle || null,
+            topic: analysis.topic || '',
+            subtopics: analysis.subtopics || [],
+            analysisMode: analysis.analysisMode || 'manual',
+            generationMode: analysis.generationMode || null,
+            analysisWarnings: analysis.analysisWarnings || [],
+            sourceContext: (analysis.sourceContext || []).slice(0, 6),
+            documentStructure: {
+                pageCount: analysis.documentStructure?.pageCount || 0,
+                estimatedLanguage:
+                    analysis.documentStructure?.estimatedLanguage || 'unknown',
+                indexEntries:
+                    (analysis.documentStructure?.indexEntries || []).slice(0, 16),
+                headings:
+                    (analysis.documentStructure?.headings || []).slice(0, 16)
+            }
+        };
+    }
+
+    async ensureDiagnosticDraftSession() {
+        const draft = this.buildDiagnosticDraft();
+        const topic = draft.topic;
+        if (!topic) throw new Error('Confirma el tema antes de guardar.');
+
+        const sourceMetadata = this.currentPdfMetadata || { type: 'text' };
+        let session = this.currentSession;
+        if (this.preparingNewTopic || !session ||
+            session.status !== 'diagnostic_pending') {
+            session = await this.llm.createSession({
+                studentId: STUDENT_ID,
+                topic,
+                source: sourceMetadata
+            });
+            this.preparingNewTopic = false;
+        } else if (session.topic !== topic ||
+            JSON.stringify(session.source) !== JSON.stringify(sourceMetadata)) {
+            session = await this.llm.updateSession(session.id, {
+                topic,
+                source: sourceMetadata
+            });
+        }
+
+        const stage = session.stages?.find(item => item.id === 'diagnostic');
+        session = await this.llm.updateSession(session.id, {
+            stage: {
+                id: 'diagnostic',
+                status: 'available',
+                progress: {
+                    ...(stage?.progress || {}),
+                    analysisDraft: draft
+                }
+            }
+        });
+        this.setCurrentSession(session);
+        return session;
+    }
+
+    async saveDiagnosticDraft({ silent = false, manageBusy = true } = {}) {
+        if (!this.detectedAnalysis) return null;
+        if (manageBusy) this.setDiagnosticBusy(true);
+        try {
+            const session = await this.ensureDiagnosticDraftSession();
+            if (!silent) {
+                document.getElementById('diagnostic-draft-status').textContent =
+                    'Borrador guardado.';
+            }
+            return session;
+        } catch (error) {
+            if (!silent) this.showDiagnosticError(error.message);
+            return null;
+        } finally {
+            if (manageBusy) this.setDiagnosticBusy(false);
+        }
+    }
+
+    async chooseDiagnosticDemoTopic() {
+        this.currentDiagnosticPdfPages = [];
+        this.currentPdfMetadata = null;
+        document.getElementById('diagnostic-pdf').value = '';
+        document.getElementById('diagnostic-pdf-status').textContent =
+            'Tema local de demostración seleccionado; el PDF anterior no se usará para generar preguntas.';
+        document.getElementById('diagnostic-topic').value = 'Derivadas';
+        await this.runDiagnosticAnalysis('Derivadas');
     }
 
     getConfirmedSubtopics() {
@@ -771,37 +1091,31 @@ class LearningConstellationsApp {
             return;
         }
 
+        this.syncDiagnosticAnalysisFromForm();
+        await this.refreshDiagnosticCapabilities();
+        if (!this.detectedAnalysis?.generationMode) {
+            this.applyDiagnosticGenerationAvailability();
+            document.getElementById('diagnostic-generation-warning').focus?.();
+            return;
+        }
+
         this.clearDiagnosticError();
         this.setDiagnosticBusy(true);
         try {
-            const sourceMetadata = this.currentPdfMetadata || { type: 'text' };
-            let session = this.currentSession;
-            if (!session || session.status !== 'diagnostic_pending') {
-                session = await this.llm.createSession({
-                    studentId: STUDENT_ID,
-                    topic,
-                    source: sourceMetadata
-                });
-            } else if (
-                session.topic !== topic ||
-                JSON.stringify(session.source) !== JSON.stringify(sourceMetadata)
-            ) {
-                session = await this.llm.updateSession(session.id, {
-                    topic,
-                    source: sourceMetadata
-                });
-            }
-
-            this.setCurrentSession(session);
+            let session = await this.ensureDiagnosticDraftSession();
             session = await this.llm.startDiagnostic(session.id, {
                 subtopics,
-                sourceText: this.currentPdfText
+                sourceContext: this.detectedAnalysis.sourceContext || []
             });
             this.detectedAnalysis = null;
             this.setCurrentSession(session);
             this.renderDiagnosticQuestion();
             this.focusDialogContent('diagnostic');
         } catch (error) {
+            if (error.status === 422 && this.detectedAnalysis) {
+                this.detectedAnalysis.generationMode = null;
+                this.applyDiagnosticGenerationAvailability();
+            }
             this.showDiagnosticError(error.message);
         } finally {
             this.setDiagnosticBusy(false);
@@ -827,6 +1141,8 @@ class LearningConstellationsApp {
             .filter(item => item.answer).length;
         document.getElementById('diagnostic-question-progress').textContent =
             `Pregunta ${answered + 1} de 4`;
+        document.getElementById('diagnostic-question-source').textContent =
+            this.getGenerationLabel(this.currentSession.diagnostic.generationMode);
         document.getElementById('diagnostic-question-subtopic').textContent =
             `Subtema: ${question.subtopicName}`;
         document.getElementById('diagnostic-question-text').textContent =
@@ -886,6 +1202,12 @@ class LearningConstellationsApp {
         }
     }
 
+    getGenerationLabel(mode) {
+        if (mode === 'gemini') return 'Preguntas generadas con IA';
+        if (mode === 'local_curated') return 'Modo local de demostración';
+        return '';
+    }
+
     renderDiagnosticSummary() {
         this.showDiagnosticSection('diagnostic-summary');
         const diagnostic = this.currentSession?.diagnostic;
@@ -894,23 +1216,58 @@ class LearningConstellationsApp {
             weaknesses: [],
             masteryBySubtopic: []
         };
+        const questions = diagnostic?.questions || [];
+        const correctAnswers = questions.filter(
+            question => question.answer?.isCorrect
+        ).length;
+
         document.getElementById('diagnostic-score').textContent =
-            `Resultado diagnóstico: ${Math.round(diagnostic?.score || 0)} %.`;
-        this.renderTextList('diagnostic-strengths', profile.strengths, 'Sin fortalezas registradas.');
-        this.renderTextList('diagnostic-weaknesses', profile.weaknesses, 'Sin debilidades registradas.');
+            `Estimación inicial: ${correctAnswers} de 4 respuestas correctas.`;
+        document.getElementById('diagnostic-summary-source').textContent =
+            this.getGenerationLabel(diagnostic?.generationMode);
+        this.renderTextList(
+            'diagnostic-strengths',
+            profile.strengths,
+            'No se registraron respuestas correctas en esta muestra.'
+        );
+
+        const noGaps = document.getElementById('diagnostic-no-gaps');
+        if (profile.weaknesses.length) {
+            this.renderTextList('diagnostic-weaknesses', profile.weaknesses, null);
+            noGaps.textContent = '';
+            noGaps.classList.add('hidden');
+        } else {
+            this.renderTextList('diagnostic-weaknesses', [], null);
+            noGaps.textContent =
+                'No se detectaron brechas en esta muestra. Refuerza se orientará a consolidar y profundizar los conceptos.';
+            noGaps.classList.remove('hidden');
+        }
+
+        const evidenceItems = profile.masteryBySubtopic.map(item => {
+            const related = questions.filter(
+                question => question.subtopicConceptId === item.conceptId
+            );
+            const correct = related.filter(
+                question => question.answer?.isCorrect
+            ).length;
+            const label = correct === related.length && related.length
+                ? 'evidencia inicial favorable'
+                : 'evidencia inicial por reforzar';
+            return `${item.name}: ${correct} de ${related.length} respuesta(s) correcta(s) · ${label}`;
+        });
         this.renderTextList(
             'diagnostic-mastery',
-            profile.masteryBySubtopic.map(item =>
-                `${item.name}: ${Math.round(Number(item.masteryScore) * 100)} % · ${item.classification === 'strength' ? 'fortaleza' : 'por reforzar'}`
-            ),
-            'No hay dominio registrado.'
+            evidenceItems,
+            'No hay evidencia inicial registrada.'
         );
     }
 
     renderTextList(elementId, values, emptyText) {
         const list = document.getElementById(elementId);
         list.innerHTML = '';
-        const items = values.length ? values : [emptyText];
+        const items = values.length
+            ? values
+            : (emptyText ? [emptyText] : []);
         items.forEach(value => {
             const item = document.createElement('li');
             item.textContent = value;
@@ -935,7 +1292,61 @@ class LearningConstellationsApp {
 
     resetCamera() {
         this.constellation.resetCamera();
-        this.deselectNode();
+    }
+
+    clearDiagnosticDraft() {
+        this.detectedAnalysis = null;
+        this.currentPdfText = '';
+        this.currentDiagnosticPdfPages = [];
+        this.currentPdfMetadata = null;
+        this.diagnosticBusy = false;
+
+        document.getElementById('diagnostic-source-form').reset();
+        document.getElementById('diagnostic-confirm-form').reset();
+        document.getElementById('diagnostic-question-form').reset();
+        document.getElementById('diagnostic-pdf').value = '';
+        document.getElementById('diagnostic-pdf-status').textContent =
+            'Se extraerá texto en el navegador. El archivo completo no se guardará.';
+        document.getElementById('diagnostic-subtopics-help').textContent =
+            'Escribe un subtema por línea. Confirma entre uno y cuatro.';
+        document.getElementById('diagnostic-draft-status').textContent = '';
+        document.getElementById('diagnostic-analysis-warnings').innerHTML = '';
+        document.getElementById('diagnostic-generation-warning').textContent = '';
+        document.getElementById('diagnostic-demo-topic').classList.add('hidden');
+        this.clearDiagnosticError();
+    }
+
+    async resetActiveRoute() {
+        if (!this.currentSession?.id) {
+            this.prepareNewTopic();
+            return;
+        }
+        if (!confirm('¿Reiniciar únicamente el progreso de esta ruta?')) return;
+
+        try {
+            const session = await this.llm.resetSessionProgress(
+                this.currentSession.id
+            );
+            this.clearDiagnosticDraft();
+            this.preparingNewTopic = false;
+            this.setCurrentSession(session);
+            const node = this.constellation.findNodeById('diagnostic');
+            const trigger = document.getElementById('btn-route-reset');
+            if (node) this.selectNode(node, trigger);
+            this.showDiagnosticSection('diagnostic-source-form');
+        } catch (error) {
+            this.showDiagnosticError(error.message);
+        }
+    }
+
+    prepareNewTopic() {
+        this.clearDiagnosticDraft();
+        this.preparingNewTopic = true;
+        this.applySessionState();
+        const node = this.constellation.findNodeById('diagnostic');
+        const trigger = document.getElementById('btn-new-topic');
+        if (node) this.selectNode(node, trigger);
+        this.showDiagnosticSection('diagnostic-source-form');
     }
 
     applyVisibilityFilters() {

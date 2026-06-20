@@ -20,8 +20,10 @@
             <h1>Aprende Fácil</h1>
             <span>Ruta adaptativa de aprendizaje</span>
         </div>
-        <nav id="controls" aria-label="Controles de la constelación">
-            <button id="btn-reset" class="control-btn" type="button">Reiniciar vista</button>
+        <nav id="controls" aria-label="Controles de la ruta">
+            <button id="btn-reset" class="control-btn" type="button">Centrar constelación</button>
+            <button id="btn-route-reset" class="control-btn danger" type="button">Reiniciar esta ruta</button>
+            <button id="btn-new-topic" class="control-btn" type="button">Estudiar otro tema</button>
         </nav>
     </header>
 
@@ -67,34 +69,58 @@
                     </p>
 
                     <button id="diagnostic-analyze" class="diagnostic-primary" type="submit">
-                        Detectar tema y subtemas
+                        Analizar material
                     </button>
                 </form>
 
                 <form id="diagnostic-confirm-form" class="diagnostic-step hidden">
                     <h3>2. Confirma antes de comenzar</h3>
-                    <label for="diagnostic-confirmed-topic">Tema detectado</label>
-                    <input id="diagnostic-confirmed-topic" type="text" maxlength="300" required>
+                    <p id="diagnostic-review-help" class="diagnostic-help">
+                        Revisa estas sugerencias. Puedes corregirlas antes de generar el diagnóstico.
+                    </p>
 
-                    <label for="diagnostic-subtopics">Subtemas detectados</label>
+                    <div id="diagnostic-document-title-group" class="diagnostic-readonly hidden">
+                        <span class="diagnostic-readonly-label">Título del documento</span>
+                        <p id="diagnostic-document-title"></p>
+                    </div>
+
+                    <p id="diagnostic-analysis-origin" class="diagnostic-source" role="status"></p>
+                    <ul id="diagnostic-analysis-warnings" class="diagnostic-warnings hidden"></ul>
+
+                    <label for="diagnostic-confirmed-topic">Tema sugerido</label>
+                    <input id="diagnostic-confirmed-topic" type="text" maxlength="300" required
+                        aria-describedby="diagnostic-review-help diagnostic-generation-warning">
+
+                    <label for="diagnostic-subtopics">Subtemas sugeridos</label>
                     <textarea id="diagnostic-subtopics" rows="6" required
-                        aria-describedby="diagnostic-subtopics-help"></textarea>
+                        aria-describedby="diagnostic-subtopics-help diagnostic-generation-warning"></textarea>
                     <p id="diagnostic-subtopics-help" class="diagnostic-help">
                         Escribe un subtema por línea. Confirma entre uno y cuatro.
                     </p>
 
-                    <div class="diagnostic-actions">
+                    <p id="diagnostic-generation-warning"
+                        class="diagnostic-generation-warning hidden" role="status" tabindex="-1"></p>
+
+                    <div class="diagnostic-actions diagnostic-confirm-actions">
                         <button id="diagnostic-back" class="diagnostic-secondary" type="button">
                             Volver
+                        </button>
+                        <button id="diagnostic-save-draft" class="diagnostic-secondary" type="button">
+                            Guardar borrador
+                        </button>
+                        <button id="diagnostic-demo-topic" class="diagnostic-secondary hidden" type="button">
+                            Elegir tema de demostración
                         </button>
                         <button id="diagnostic-confirm" class="diagnostic-primary" type="submit">
                             Confirmar y generar 4 preguntas
                         </button>
                     </div>
+                    <p id="diagnostic-draft-status" class="diagnostic-help" role="status"></p>
                 </form>
 
                 <form id="diagnostic-question-form" class="diagnostic-step hidden">
                     <p id="diagnostic-question-progress" class="diagnostic-question-progress"></p>
+                    <p id="diagnostic-question-source" class="diagnostic-source"></p>
                     <p id="diagnostic-question-subtopic" class="diagnostic-subtopic"></p>
                     <fieldset>
                         <legend id="diagnostic-question-text"></legend>
@@ -111,21 +137,32 @@
                 </form>
 
                 <section id="diagnostic-summary" class="diagnostic-step hidden" tabindex="-1">
-                    <h3>Diagnóstico completado</h3>
+                    <h3>Etapa completada</h3>
+                    <p id="diagnostic-route-progress">Progreso de la ruta: 1 de 3</p>
                     <p id="diagnostic-score"></p>
+                    <p id="diagnostic-summary-source" class="diagnostic-source"></p>
+                    <p class="diagnostic-clarification">
+                        Esta es una estimación inicial. El dominio final se comprobará en Demuestra.
+                    </p>
                     <div class="diagnostic-summary-grid">
                         <div>
-                            <h4>Fortalezas</h4>
+                            <h4>Evidencias favorables</h4>
                             <ul id="diagnostic-strengths"></ul>
                         </div>
                         <div>
-                            <h4>Por reforzar</h4>
+                            <h4>Brechas detectadas</h4>
                             <ul id="diagnostic-weaknesses"></ul>
+                            <p id="diagnostic-no-gaps" class="diagnostic-help hidden"></p>
                         </div>
                     </div>
-                    <h4>Dominio por subtema</h4>
+                    <h4>Evidencia inicial por subtema</h4>
                     <ul id="diagnostic-mastery" class="diagnostic-mastery"></ul>
-                    <p class="diagnostic-next">Refuerza está disponible. Su contenido se implementará en la fase 7.</p>
+                    <p class="diagnostic-next">
+                        Refuerza está disponible para consolidar y profundizar los conceptos.
+                    </p>
+                    <button id="diagnostic-continue" class="diagnostic-primary" type="button">
+                        Continuar a Refuerza
+                    </button>
                 </section>
 
                 <p id="diagnostic-error" class="diagnostic-error hidden" role="alert"></p>

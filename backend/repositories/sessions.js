@@ -346,7 +346,8 @@ export function createSessionRepository(database) {
         sessionId,
         subtopics,
         questions,
-        generationMode
+        generationMode,
+        generationReason
     ) => {
         const current = getSessionRow.get(sessionId);
         if (!current) return false;
@@ -388,7 +389,8 @@ export function createSessionRepository(database) {
                 confirmedSubtopics: subtopics,
                 totalQuestions: questions.length,
                 answeredCount: 0,
-                generationMode
+                generationMode,
+                ...(generationReason ? { generationReason } : {})
             }),
             'in_progress',
             'in_progress',
@@ -523,10 +525,10 @@ export function createSessionRepository(database) {
         const answeredCount = Number(
             countDiagnosticAnswers.get(sessionId).count
         );
+        const diagnosticStage = getStages.all(sessionId)
+            .find(stage => stage.stage_id === 'diagnostic');
+        const progress = parseJson(diagnosticStage?.progress_json, {});
         if (answeredCount < 4) {
-            const diagnosticStage = getStages.all(sessionId)
-                .find(stage => stage.stage_id === 'diagnostic');
-            const progress = parseJson(diagnosticStage?.progress_json, {});
             setStageProgress.run(
                 'in_progress',
                 JSON.stringify({ ...progress, answeredCount }),
@@ -586,7 +588,11 @@ export function createSessionRepository(database) {
                 totalQuestions: 4,
                 answeredCount: 4,
                 score,
-                ...profile
+                ...profile,
+                generationMode: progress.generationMode,
+                ...(progress.generationReason
+                    ? { generationReason: progress.generationReason }
+                    : {})
             }),
             'completed',
             'completed',
@@ -644,6 +650,8 @@ export function createSessionRepository(database) {
         if (!session) return null;
 
         const subtopics = getSubtopics.all(session.id).map(mapSubtopic);
+        const stages = getStages.all(session.id).map(mapStage);
+        const diagnosticStage = stages.find(stage => stage.id === 'diagnostic');
         const diagnosticAttempt = getDiagnosticAttempt.get(session.id);
         const diagnosticQuestions = diagnosticAttempt
             ? getDiagnosticQuestions.all(session.id).map(question => ({
@@ -666,7 +674,7 @@ export function createSessionRepository(database) {
 
         return {
             ...session,
-            stages: getStages.all(session.id).map(mapStage),
+            stages,
             subtopics,
             attempts: getAttempts.all(session.id).map(item => ({
                 id: item.id,
@@ -694,6 +702,10 @@ export function createSessionRepository(database) {
                     score: diagnosticAttempt.score,
                     startedAt: diagnosticAttempt.started_at,
                     completedAt: diagnosticAttempt.completed_at,
+                    generationMode:
+                        diagnosticStage?.progress?.generationMode || null,
+                    generationReason:
+                        diagnosticStage?.progress?.generationReason || null,
                     questions: diagnosticQuestions,
                     profile: mapDiagnosticProfile(subtopics)
                 }
@@ -732,7 +744,8 @@ export function createSessionRepository(database) {
                 sessionId,
                 input.subtopics,
                 input.questions,
-                input.generationMode
+                input.generationMode,
+                input.generationReason
             )
                 ? this.getById(sessionId)
                 : null;
