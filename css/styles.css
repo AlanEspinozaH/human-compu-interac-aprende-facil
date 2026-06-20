@@ -1577,6 +1577,192 @@ body {
     white-space: pre-line;
 }
 
+.reinforcement-theory {
+    border: 1px solid rgba(96, 165, 250, 0.3);
+    border-radius: 9px;
+    padding: 10px 12px;
+}
+
+.reinforcement-theory summary {
+    color: #dbeafe;
+    font-weight: 750;
+    cursor: pointer;
+}
+
+.reinforcement-secondary {
+    width: fit-content;
+    padding: 8px 11px;
+    border: 1px solid rgba(147, 197, 253, 0.7);
+    border-radius: 8px;
+    background: rgba(59, 130, 246, 0.12);
+    color: #eff6ff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.reinforcement-secondary:hover:not(:disabled) {
+    background: rgba(59, 130, 246, 0.26);
+}
+
+.reinforcement-secondary:disabled,
+.reinforcement-primary:disabled {
+    opacity: 0.58;
+    cursor: not-allowed;
+}
+
+.reinforcement-secondary:focus-visible,
+.reinforcement-flashcard:focus-visible,
+.reinforcement-exercise-option:has(input:focus-visible) {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+.reinforcement-activities {
+    display: grid;
+    gap: 14px;
+    margin-top: 8px;
+    padding-top: 18px;
+    border-top: 1px solid rgba(96, 165, 250, 0.35);
+}
+
+.reinforcement-activities > h3,
+.reinforcement-activities > h4 {
+    color: #bfdbfe;
+}
+
+.reinforcement-requirements {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.reinforcement-requirements li {
+    padding: 8px 10px;
+    border-left: 4px solid #f59e0b;
+    border-radius: 7px;
+    background: rgba(245, 158, 11, 0.1);
+    color: #fef3c7;
+}
+
+.reinforcement-requirements li.is-complete {
+    border-left-color: #22c55e;
+    background: rgba(34, 197, 94, 0.1);
+    color: #dcfce7;
+}
+
+.reinforcement-complete {
+    padding: 10px 12px;
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    border-radius: 9px;
+    background: rgba(34, 197, 94, 0.12);
+    color: #dcfce7;
+    font-weight: 750;
+}
+
+.reinforcement-flashcards {
+    display: grid;
+    gap: 10px;
+}
+
+.reinforcement-flashcard {
+    min-height: 180px;
+    width: 100%;
+    padding: 22px;
+    border: 2px solid #60a5fa;
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(30, 64, 175, 0.45), rgba(15, 23, 42, 0.9));
+    color: #ffffff;
+    font: inherit;
+    font-size: 1rem;
+    font-weight: 750;
+    line-height: 1.55;
+    text-align: center;
+    cursor: pointer;
+}
+
+.reinforcement-card-meta {
+    color: rgba(219, 234, 254, 0.78);
+    font-size: 0.82rem;
+    line-height: 1.4;
+}
+
+.reinforcement-confidence-actions,
+.reinforcement-exercise-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.reinforcement-exercise {
+    display: grid;
+    gap: 10px;
+    padding: 15px;
+    border: 1px solid rgba(96, 165, 250, 0.38);
+    border-radius: 11px;
+    background: rgba(30, 64, 175, 0.1);
+}
+
+.reinforcement-exercise fieldset {
+    display: grid;
+    gap: 9px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.reinforcement-exercise legend {
+    margin-bottom: 10px;
+    color: #eff6ff;
+    font-weight: 750;
+    line-height: 1.45;
+}
+
+.reinforcement-exercise-option {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 9px;
+    align-items: start;
+    padding: 9px 10px;
+    border: 1px solid rgba(147, 197, 253, 0.28);
+    border-radius: 8px;
+    color: #e5e7eb;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.reinforcement-exercise-option:has(input:checked) {
+    border-color: #60a5fa;
+    background: rgba(59, 130, 246, 0.16);
+}
+
+.reinforcement-hint,
+.reinforcement-feedback {
+    padding: 9px 11px;
+    border-radius: 8px;
+    line-height: 1.45;
+}
+
+.reinforcement-hint {
+    border-left: 4px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.1);
+    color: #fef3c7;
+}
+
+.reinforcement-feedback.is-correct {
+    border-left: 4px solid #22c55e;
+    background: rgba(34, 197, 94, 0.1);
+    color: #dcfce7;
+}
+
+.reinforcement-feedback.is-error {
+    border-left: 4px solid #f87171;
+    background: rgba(127, 29, 29, 0.25);
+    color: #fecaca;
+}
+
 @media (max-width: 768px) {
     .weakness-navigation {
         top: 148px;
@@ -1584,6 +1770,21 @@ body {
         width: min(250px, calc(100vw - 24px));
         max-height: 30vh;
         padding: 11px;
+    }
+
+    .reinforcement-content-card,
+    .reinforcement-exercise {
+        padding: 12px;
+    }
+
+    .reinforcement-flashcard {
+        min-height: 150px;
+        padding: 16px;
+    }
+
+    .reinforcement-confidence-actions > *,
+    .reinforcement-exercise-actions > * {
+        flex: 1 1 150px;
     }
 }
 

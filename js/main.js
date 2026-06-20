@@ -5,6 +5,7 @@
 import { LLMClient } from './llm-client.js';
 import { learningData, MAIN_FLOW_NODE_IDS } from './data.js';
 import { ConstellationScene } from './scene/constellation.js';
+import { createStore } from './state/store.js';
 
 import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
 
@@ -207,6 +208,12 @@ class LearningConstellationsApp {
         this.initialReinforcementLoaded = false;
         this.reinforcementBusy = false;
         this.reinforcementError = '';
+        this.reinforcementActivities = null;
+        this.reinforcementActivitiesLoaded = false;
+        this.uiStore = createStore();
+        this.uiStore.subscribe(() => {
+            this.refreshReinforcementDialog();
+        });
 
         this.init();
     }
@@ -513,7 +520,7 @@ class LearningConstellationsApp {
         const handleWeaknessSelection = event => {
             const action = event.target.closest('[data-reinforcement-action]');
             if (action) {
-                this.generateInitialReinforcement();
+                this.handleReinforcementAction(action);
                 return;
             }
 
@@ -525,6 +532,18 @@ class LearningConstellationsApp {
             .addEventListener('click', handleWeaknessSelection);
         document.getElementById('stage-placeholder')
             .addEventListener('click', handleWeaknessSelection);
+        document.getElementById('stage-placeholder')
+            .addEventListener('submit', event => {
+                const form = event.target.closest('[data-guided-exercise-id]');
+                if (form) this.handleGuidedExerciseSubmit(event, form);
+            });
+        document.getElementById('stage-placeholder')
+            .addEventListener('toggle', event => {
+                if (event.target.matches('[data-reinforcement-theory]') &&
+                    event.target.open) {
+                    this.markReinforcementRequirement('theory_opened');
+                }
+            }, true);
 
         document.getElementById('diagnostic-source-form')
             .addEventListener('submit', event => this.handleDiagnosticAnalyze(event));
@@ -609,6 +628,9 @@ class LearningConstellationsApp {
         this.initialReinforcementLoaded = false;
         this.reinforcementBusy = false;
         this.reinforcementError = '';
+        this.reinforcementActivities = null;
+        this.reinforcementActivitiesLoaded = false;
+        this.uiStore.dispatch({ type: 'reinforcement/reset' });
     }
 
     getStage(stageId) {
@@ -946,16 +968,8 @@ class LearningConstellationsApp {
                 'Objetivo',
                 item.objective
             );
-            this.appendReinforcementField(
-                article,
-                'Explicación breve',
-                item.explanation
-            );
-            this.appendReinforcementField(
-                article,
-                'Ejemplo resuelto',
-                item.workedExample
-            );
+            this.appendReinforcementTheory(article, item);
+            this.appendReinforcementExample(article, item);
             this.appendReinforcementField(
                 article,
                 'Error frecuente',
@@ -969,6 +983,7 @@ class LearningConstellationsApp {
             content.appendChild(article);
         }
 
+        this.renderReinforcementActivities(content);
         container.appendChild(content);
     }
 
@@ -981,6 +996,256 @@ class LearningConstellationsApp {
         paragraph.textContent = value;
         section.append(title, paragraph);
         container.appendChild(section);
+    }
+
+    appendReinforcementTheory(container, item) {
+        const details = document.createElement('details');
+        details.className = 'reinforcement-content-section reinforcement-theory';
+        details.dataset.reinforcementTheory = item.subtopicId;
+        const summary = document.createElement('summary');
+        summary.textContent = 'Abrir explicación breve';
+        const paragraph = document.createElement('p');
+        paragraph.textContent = item.explanation;
+        details.append(summary, paragraph);
+        container.appendChild(details);
+    }
+
+    appendReinforcementExample(container, item) {
+        const section = document.createElement('section');
+        section.className = 'reinforcement-content-section';
+        const title = document.createElement('h4');
+        title.textContent = 'Ejemplo resuelto';
+        const paragraph = document.createElement('p');
+        paragraph.textContent = item.workedExample;
+        const reviewed = Boolean(
+            this.reinforcementActivities?.requirements?.exampleReviewed
+        );
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'reinforcement-secondary';
+        button.dataset.reinforcementAction = 'example-reviewed';
+        button.disabled = reviewed;
+        button.textContent = reviewed
+            ? 'Ejemplo revisado'
+            : 'Marcar ejemplo como revisado';
+        section.append(title, paragraph, button);
+        container.appendChild(section);
+    }
+
+    renderReinforcementActivities(container) {
+        const section = document.createElement('section');
+        section.className = 'reinforcement-activities';
+        const title = document.createElement('h3');
+        title.textContent = 'Flashcards y práctica guiada';
+        section.appendChild(title);
+
+        if (!this.reinforcementActivitiesLoaded) {
+            const status = document.createElement('p');
+            status.className = 'reinforcement-status';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Recuperando actividades guardadas…';
+            section.appendChild(status);
+            container.appendChild(section);
+            queueMicrotask(() => this.loadReinforcementActivities());
+            return;
+        }
+
+        if (!this.reinforcementActivities?.generated) {
+            const description = document.createElement('p');
+            description.textContent =
+                'Genera entre cinco y ocho flashcards y exactamente dos ejercicios. Se guardarán para continuar después.';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'reinforcement-primary';
+            button.dataset.reinforcementAction = 'generate-activities';
+            button.textContent = 'Generar flashcards y práctica';
+            button.disabled = Boolean(
+                this.uiStore.getState().reinforcement.pendingAction
+            );
+            section.append(description, button);
+            container.appendChild(section);
+            return;
+        }
+
+        this.appendReinforcementRequirements(section);
+        this.appendAdaptiveFlashcards(section);
+        this.appendGuidedExercises(section);
+        container.appendChild(section);
+    }
+
+    appendReinforcementRequirements(container) {
+        const requirements = this.reinforcementActivities.requirements;
+        const list = document.createElement('ul');
+        list.className = 'reinforcement-requirements';
+        const values = [
+            [requirements.theoryOpened, 'Explicación abierta'],
+            [requirements.exampleReviewed, 'Ejemplo revisado'],
+            [
+                requirements.reviewedFlashcards >= requirements.requiredFlashcards,
+                `${requirements.reviewedFlashcards} de ${requirements.requiredFlashcards} flashcards distintas revisadas`
+            ],
+            [
+                requirements.completedExercises === requirements.requiredExercises,
+                `${requirements.completedExercises} de ${requirements.requiredExercises} ejercicios completados`
+            ]
+        ];
+        for (const [completed, label] of values) {
+            const item = document.createElement('li');
+            item.classList.toggle('is-complete', completed);
+            item.textContent = `${completed ? 'Completado:' : 'Pendiente:'} ${label}`;
+            list.appendChild(item);
+        }
+        container.appendChild(list);
+
+        if (requirements.allComplete) {
+            const status = document.createElement('p');
+            status.className = 'reinforcement-complete';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Refuerza completado. Demuestra está disponible.';
+            container.appendChild(status);
+        }
+    }
+
+    appendAdaptiveFlashcards(container) {
+        const cards = this.reinforcementActivities.flashcards || [];
+        const state = this.uiStore.getState().reinforcement;
+        let card = cards.find(item => item.id === state.currentFlashcardId);
+        if (!card) {
+            card = cards.find(item => item.id ===
+                this.reinforcementActivities.nextFlashcardId) || cards[0];
+            if (card) {
+                queueMicrotask(() => this.uiStore.dispatch({
+                    type: 'reinforcement/select-flashcard',
+                    cardId: card.id
+                }));
+            }
+        }
+        if (!card) return;
+
+        const region = document.createElement('section');
+        region.className = 'reinforcement-flashcards';
+        const title = document.createElement('h4');
+        title.textContent = `Flashcard prioritaria · ${card.subtopicName}`;
+        const cardButton = document.createElement('button');
+        cardButton.type = 'button';
+        cardButton.className = 'reinforcement-flashcard';
+        cardButton.dataset.reinforcementAction = 'flip-card';
+        cardButton.dataset.flashcardId = card.id;
+        const flipped = state.flippedFlashcardId === card.id;
+        cardButton.setAttribute('aria-pressed', String(flipped));
+        cardButton.textContent = flipped ? card.back : card.front;
+        const instruction = document.createElement('p');
+        instruction.className = 'reinforcement-card-meta';
+        instruction.textContent = flipped
+            ? 'Indica cuánto recordabas.'
+            : 'Activa la tarjeta para mostrar el reverso.';
+        region.append(title, cardButton, instruction);
+
+        if (flipped) {
+            const actions = document.createElement('div');
+            actions.className = 'reinforcement-confidence-actions';
+            const options = [
+                [5, 'La sabía'],
+                [3, 'Dudé'],
+                [1, 'No la sabía']
+            ];
+            for (const [confidence, label] of options) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'reinforcement-secondary';
+                button.dataset.reinforcementAction = 'review-card';
+                button.dataset.flashcardId = card.id;
+                button.dataset.confidence = String(confidence);
+                button.textContent = label;
+                button.disabled = Boolean(state.pendingAction);
+                actions.appendChild(button);
+            }
+            region.appendChild(actions);
+        }
+
+        if (card.reviewCount) {
+            const review = document.createElement('p');
+            review.className = 'reinforcement-card-meta';
+            const reviewedAt = card.lastReviewedAt
+                ? new Date(card.lastReviewedAt).toLocaleString('es-PE')
+                : 'sin fecha';
+            review.textContent =
+                `Revisiones: ${card.reviewCount}. Última: ${reviewedAt}.`;
+            region.appendChild(review);
+        }
+        container.appendChild(region);
+    }
+
+    appendGuidedExercises(container) {
+        const heading = document.createElement('h4');
+        heading.textContent = 'Dos ejercicios guiados';
+        container.appendChild(heading);
+        const state = this.uiStore.getState().reinforcement;
+
+        for (const [index, exercise] of
+            this.reinforcementActivities.exercises.entries()) {
+            const form = document.createElement('form');
+            form.className = 'reinforcement-exercise';
+            form.dataset.guidedExerciseId = exercise.id;
+            const fieldset = document.createElement('fieldset');
+            fieldset.disabled = exercise.completed || Boolean(state.pendingAction);
+            const legend = document.createElement('legend');
+            legend.textContent = `Ejercicio ${index + 1}: ${exercise.prompt}`;
+            fieldset.appendChild(legend);
+
+            exercise.options.forEach((option, optionIndex) => {
+                const label = document.createElement('label');
+                label.className = 'reinforcement-exercise-option';
+                const input = document.createElement('input');
+                input.type = 'radio';
+                input.name = `exercise-${exercise.id}`;
+                input.value = String(optionIndex);
+                input.required = true;
+                label.append(input, document.createTextNode(option));
+                fieldset.appendChild(label);
+            });
+            const actions = document.createElement('div');
+            actions.className = 'reinforcement-exercise-actions';
+            const hintButton = document.createElement('button');
+            hintButton.type = 'button';
+            hintButton.className = 'reinforcement-secondary';
+            hintButton.dataset.reinforcementAction = 'toggle-hint';
+            hintButton.dataset.exerciseId = exercise.id;
+            hintButton.textContent = 'Pista';
+            hintButton.disabled = exercise.completed;
+            const submit = document.createElement('button');
+            submit.type = 'submit';
+            submit.className = 'reinforcement-primary';
+            submit.textContent = exercise.canRetry
+                ? 'Enviar segundo intento'
+                : 'Enviar respuesta';
+            actions.append(hintButton, submit);
+            fieldset.appendChild(actions);
+            form.appendChild(fieldset);
+
+            if (state.visibleHintExerciseIds.includes(exercise.id)) {
+                const hint = document.createElement('p');
+                hint.className = 'reinforcement-hint';
+                hint.textContent = exercise.hint;
+                form.appendChild(hint);
+            }
+            if (exercise.feedback) {
+                const feedback = document.createElement('p');
+                feedback.className = exercise.latestResult?.isCorrect
+                    ? 'reinforcement-feedback is-correct'
+                    : 'reinforcement-feedback is-error';
+                feedback.setAttribute('role', 'status');
+                feedback.textContent = exercise.feedback;
+                form.appendChild(feedback);
+            }
+            const attempt = document.createElement('p');
+            attempt.className = 'reinforcement-card-meta';
+            attempt.textContent = exercise.completed
+                ? `Completado en ${exercise.attemptCount} intento(s).`
+                : `Intentos usados: ${exercise.attemptCount} de 2.`;
+            form.appendChild(attempt);
+            container.appendChild(form);
+        }
     }
 
     getVisibleInitialReinforcementContents(data) {
@@ -1043,6 +1308,161 @@ class LearningConstellationsApp {
         } finally {
             this.reinforcementBusy = false;
             this.refreshReinforcementDialog();
+        }
+    }
+
+    handleReinforcementAction(element) {
+        const action = element.dataset.reinforcementAction;
+        if (action === 'generate') {
+            this.generateInitialReinforcement();
+        } else if (action === 'generate-activities') {
+            this.generateReinforcementActivities();
+        } else if (action === 'example-reviewed') {
+            this.markReinforcementRequirement('example_reviewed');
+        } else if (action === 'flip-card') {
+            this.uiStore.dispatch({
+                type: 'reinforcement/flip-flashcard',
+                cardId: element.dataset.flashcardId
+            });
+        } else if (action === 'review-card') {
+            this.reviewReinforcementFlashcard(
+                element.dataset.flashcardId,
+                Number(element.dataset.confidence)
+            );
+        } else if (action === 'toggle-hint') {
+            this.uiStore.dispatch({
+                type: 'reinforcement/toggle-hint',
+                exerciseId: element.dataset.exerciseId
+            });
+        }
+    }
+
+    beginReinforcementRequest(actionId) {
+        const state = this.uiStore.getState().reinforcement;
+        if (state.pendingAction) return false;
+        this.reinforcementError = '';
+        this.uiStore.dispatch({
+            type: 'reinforcement/request-started',
+            actionId
+        });
+        return true;
+    }
+
+    finishReinforcementRequest() {
+        this.uiStore.dispatch({ type: 'reinforcement/request-finished' });
+    }
+
+    createRequestId() {
+        return globalThis.crypto?.randomUUID
+            ? globalThis.crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    applyReinforcementActivityResult(result, previousCardId = null) {
+        this.reinforcementActivities = result.activities;
+        this.reinforcementActivitiesLoaded = true;
+        if (result.session) this.setCurrentSession(result.session);
+
+        const cards = result.activities?.flashcards || [];
+        const nextCard = cards.find(item => item.id !== previousCardId) ||
+            cards[0] || null;
+        this.uiStore.dispatch({
+            type: 'reinforcement/select-flashcard',
+            cardId: nextCard?.id || null
+        });
+    }
+
+    async loadReinforcementActivities() {
+        if (this.reinforcementActivitiesLoaded || !this.currentSession?.id ||
+            !this.beginReinforcementRequest('load-activities')) return;
+        try {
+            const result = await this.llm.getReinforcementActivities(
+                this.currentSession.id
+            );
+            this.applyReinforcementActivityResult(result);
+        } catch (error) {
+            this.reinforcementError = error.message;
+            this.reinforcementActivitiesLoaded = true;
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async generateReinforcementActivities() {
+        if (!this.currentSession?.id ||
+            !this.beginReinforcementRequest('generate-activities')) return;
+        try {
+            const result = await this.llm.generateReinforcementActivities(
+                this.currentSession.id
+            );
+            this.applyReinforcementActivityResult(result);
+        } catch (error) {
+            this.reinforcementError = error.message;
+            this.reinforcementActivitiesLoaded = true;
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async markReinforcementRequirement(action) {
+        const requirements = this.reinforcementActivities?.requirements;
+        if ((action === 'theory_opened' && requirements?.theoryOpened) ||
+            (action === 'example_reviewed' && requirements?.exampleReviewed)) {
+            return;
+        }
+        if (!this.currentSession?.id ||
+            !this.beginReinforcementRequest(`requirement-${action}`)) return;
+        try {
+            const result = await this.llm.markReinforcementRequirement(
+                this.currentSession.id,
+                action
+            );
+            this.applyReinforcementActivityResult(result);
+        } catch (error) {
+            this.reinforcementError = error.message;
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async reviewReinforcementFlashcard(flashcardId, confidence) {
+        if (!flashcardId || ![1, 3, 5].includes(confidence) ||
+            !this.currentSession?.id ||
+            !this.beginReinforcementRequest(`review-${flashcardId}`)) return;
+        try {
+            const result = await this.llm.reviewFlashcard(
+                this.currentSession.id,
+                flashcardId,
+                confidence,
+                this.createRequestId()
+            );
+            this.applyReinforcementActivityResult(result, flashcardId);
+        } catch (error) {
+            this.reinforcementError = error.message;
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async handleGuidedExerciseSubmit(event, form) {
+        event.preventDefault();
+        const exerciseId = form.dataset.guidedExerciseId;
+        const selected = form.querySelector('input[type="radio"]:checked');
+        if (!selected) return;
+        if (!this.currentSession?.id ||
+            !this.beginReinforcementRequest(`exercise-${exerciseId}`)) return;
+        try {
+            const result = await this.llm.answerGuidedExercise(
+                this.currentSession.id,
+                exerciseId,
+                Number(selected.value),
+                this.createRequestId()
+            );
+            this.applyReinforcementActivityResult(result);
+        } catch (error) {
+            this.reinforcementError = error.message;
+        } finally {
+            this.finishReinforcementRequest();
         }
     }
 

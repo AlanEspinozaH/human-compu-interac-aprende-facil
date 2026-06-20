@@ -38,11 +38,69 @@ function mapSession(row) {
     };
 }
 
+function sanitizeReinforcementProgress(progress) {
+    const {
+        reviewRequestIds,
+        exerciseRequestIds,
+        ...publicProgress
+    } = progress;
+    const exercises = Array.isArray(progress.practice?.exercises)
+        ? progress.practice.exercises.map(exercise => {
+            const {
+                correctIndex,
+                successFeedback,
+                errorExplanation,
+                attempts = [],
+                ...publicExercise
+            } = exercise;
+            const latestAttempt = attempts.at(-1) || null;
+
+            return {
+                ...publicExercise,
+                attemptCount: attempts.length,
+                completed: Boolean(exercise.completed),
+                canRetry: attempts.length === 1 &&
+                    !latestAttempt?.isCorrect &&
+                    !exercise.completed,
+                latestResult: latestAttempt
+                    ? {
+                        isCorrect: Boolean(latestAttempt.isCorrect),
+                        selectedIndex: latestAttempt.selectedIndex,
+                        answeredAt: latestAttempt.answeredAt
+                    }
+                    : null,
+                ...(latestAttempt
+                    ? {
+                        feedback: latestAttempt.isCorrect
+                            ? successFeedback
+                            : errorExplanation
+                    }
+                    : {})
+            };
+        })
+        : [];
+
+    return {
+        ...publicProgress,
+        ...(progress.practice
+            ? {
+                practice: {
+                    ...progress.practice,
+                    exercises
+                }
+            }
+            : {})
+    };
+}
+
 function mapStage(row) {
+    const progress = parseJson(row.progress_json, {});
     return {
         id: row.stage_id,
         status: row.status,
-        progress: parseJson(row.progress_json, {}),
+        progress: row.stage_id === 'reinforcement'
+            ? sanitizeReinforcementProgress(progress)
+            : progress,
         startedAt: row.started_at,
         completedAt: row.completed_at,
         updatedAt: row.updated_at
@@ -184,7 +242,14 @@ export function createSessionRepository(database) {
             f.created_at,
             f.updated_at,
             COUNT(r.id) AS review_count,
-            MAX(r.reviewed_at) AS last_reviewed_at
+            MAX(r.reviewed_at) AS last_reviewed_at,
+            (
+                SELECT latest.confidence
+                FROM flashcard_reviews latest
+                WHERE latest.flashcard_id = f.id
+                ORDER BY latest.review_number DESC
+                LIMIT 1
+            ) AS latest_confidence
         FROM flashcards f
         LEFT JOIN flashcard_reviews r ON r.flashcard_id = f.id
         WHERE f.session_id = ?
@@ -711,7 +776,8 @@ export function createSessionRepository(database) {
                 front: item.front,
                 back: item.back,
                 active: Boolean(item.active),
-                reviewCount: item.review_count,
+                reviewCount: Number(item.review_count),
+                latestConfidence: item.latest_confidence,
                 lastReviewedAt: item.last_reviewed_at,
                 createdAt: item.created_at,
                 updatedAt: item.updated_at

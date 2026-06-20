@@ -11,6 +11,7 @@ import { createSessionRepository } from './repositories/sessions.js';
 import { createReinforcementRepository } from './repositories/reinforcement.js';
 import {
     createReinforcementService,
+    ReinforcementActivityUnavailableError,
     ReinforcementGenerationUnavailableError,
     ReinforcementNotReadyError
 } from './services/reinforcement.js';
@@ -164,6 +165,10 @@ function validateSessionUpdate(body) {
         if (!SESSION_STATUSES.has(body.status)) {
             return { error: 'El estado de sesión no es válido.' };
         }
+        if (['assessment_available', 'assessment_in_progress']
+            .includes(body.status)) {
+            return { error: 'Demuestra sólo se desbloquea al completar Refuerza.' };
+        }
         changes.status = body.status;
     }
 
@@ -178,6 +183,13 @@ function validateSessionUpdate(body) {
         if (!stage || typeof stage !== 'object' || Array.isArray(stage) ||
             !STAGE_IDS.has(stage.id) || !STAGE_STATUSES.has(stage.status)) {
             return { error: 'La actualización de etapa no es válida.' };
+        }
+
+        if ((stage.id === 'reinforcement' && stage.status === 'completed') ||
+            (stage.id === 'assessment' && stage.status !== 'locked')) {
+            return {
+                error: 'Esta transición sólo puede realizarla el flujo validado del backend.'
+            };
         }
 
         const hasProgress = Object.hasOwn(stage, 'progress');
@@ -365,6 +377,50 @@ function validateSubtopicActivity(body) {
     return { value: { active: body.active } };
 }
 
+function validateRequestId(value) {
+    return cleanRequiredString(value, 100);
+}
+
+function validateReinforcementRequirement(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    if (!['theory_opened', 'example_reviewed'].includes(body.action)) {
+        return { error: 'La acción de progreso no es válida.' };
+    }
+    return { value: { action: body.action } };
+}
+
+function validateFlashcardReview(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    const requestId = validateRequestId(body.requestId);
+    const confidence = Number(body.confidence);
+    if (!requestId) return { error: 'requestId es obligatorio.' };
+    if (![1, 3, 5].includes(confidence)) {
+        return { error: 'La confianza debe corresponder a una opción válida.' };
+    }
+    return { value: { requestId, confidence } };
+}
+
+function validateGuidedExerciseAnswer(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    const requestId = validateRequestId(body.requestId);
+    if (!requestId) return { error: 'requestId es obligatorio.' };
+    if (!Number.isInteger(body.selectedIndex)) {
+        return { error: 'Selecciona una respuesta válida.' };
+    }
+    return {
+        value: {
+            requestId,
+            selectedIndex: body.selectedIndex
+        }
+    };
+}
+
 app.get('/api/diagnostic/capabilities', (req, res) => {
     const topic = typeof req.query.topic === 'string'
         ? req.query.topic.trim()
@@ -478,6 +534,135 @@ app.post('/api/sessions/:sessionId/reinforcement/initial', async (req, res) => {
         });
     }
 });
+
+app.get('/api/sessions/:sessionId/reinforcement/activities', (req, res) => {
+    const result = reinforcementService.getActivities(req.params.sessionId);
+    if (!result.session) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({
+        ok: true,
+        activities: result.activities,
+        session: result.session
+    });
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/activities', async (req, res) => {
+    try {
+        const result = await reinforcementService.createActivities(
+            req.params.sessionId
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({
+            ok: true,
+            created: result.created,
+            activities: result.activities,
+            session: result.session
+        });
+    } catch (error) {
+        if (error instanceof ReinforcementActivityUnavailableError ||
+            error instanceof ReinforcementNotReadyError) {
+            return res.status(error.status).json({
+                ok: false,
+                code: error.code,
+                error: error.message,
+                ...(error.generationReason
+                    ? { generationReason: error.generationReason }
+                    : {})
+            });
+        }
+        console.error('Fallo controlado al generar actividades de Refuerza.', {
+            reason: error.message
+        });
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudieron generar las actividades de Refuerza.'
+        });
+    }
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/requirements', (req, res) => {
+    const validation = validateReinforcementRequirement(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = reinforcementService.markRequirement(
+            req.params.sessionId,
+            validation.value.action
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.json({ ok: true, ...result });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+app.post(
+    '/api/sessions/:sessionId/reinforcement/flashcards/:flashcardId/reviews',
+    (req, res) => {
+        const validation = validateFlashcardReview(req.body);
+        if (validation.error) {
+            return res.status(400).json({ ok: false, error: validation.error });
+        }
+        try {
+            const result = reinforcementService.reviewFlashcard(
+                req.params.sessionId,
+                {
+                    flashcardId: req.params.flashcardId,
+                    ...validation.value
+                }
+            );
+            if (!result) {
+                return res.status(404).json({
+                    ok: false,
+                    error: 'Sesión no encontrada.'
+                });
+            }
+            return res.status(result.created ? 201 : 200).json({
+                ok: true,
+                ...result
+            });
+        } catch (error) {
+            return res.status(409).json({ ok: false, error: error.message });
+        }
+    }
+);
+
+app.post(
+    '/api/sessions/:sessionId/reinforcement/exercises/:exerciseId/attempts',
+    (req, res) => {
+        const validation = validateGuidedExerciseAnswer(req.body);
+        if (validation.error) {
+            return res.status(400).json({ ok: false, error: validation.error });
+        }
+        try {
+            const result = reinforcementService.answerExercise(
+                req.params.sessionId,
+                {
+                    exerciseId: req.params.exerciseId,
+                    ...validation.value
+                }
+            );
+            if (!result) {
+                return res.status(404).json({
+                    ok: false,
+                    error: 'Sesión no encontrada.'
+                });
+            }
+            return res.status(result.created ? 201 : 200).json({
+                ok: true,
+                ...result
+            });
+        } catch (error) {
+            return res.status(409).json({ ok: false, error: error.message });
+        }
+    }
+);
 
 app.patch('/api/sessions/:sessionId/subtopics/:subtopicId', (req, res) => {
     const validation = validateSubtopicActivity(req.body);

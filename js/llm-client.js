@@ -96,6 +96,77 @@ export class LLMClient {
         };
     }
 
+    async getReinforcementActivities(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/activities`
+        );
+        return {
+            activities: payload.activities,
+            session: payload.session
+        };
+    }
+
+    async generateReinforcementActivities(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/activities`,
+            { method: 'POST' }
+        );
+        return {
+            created: Boolean(payload.created),
+            activities: payload.activities,
+            session: payload.session
+        };
+    }
+
+    async markReinforcementRequirement(sessionId, action) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/requirements`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ action })
+            }
+        );
+        return {
+            activities: payload.activities,
+            session: payload.session
+        };
+    }
+
+    async reviewFlashcard(sessionId, flashcardId, confidence, requestId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/flashcards/${encodeURIComponent(flashcardId)}/reviews`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ confidence, requestId })
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            activities: payload.activities,
+            session: payload.session
+        };
+    }
+
+    async answerGuidedExercise(
+        sessionId,
+        exerciseId,
+        selectedIndex,
+        requestId
+    ) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/exercises/${encodeURIComponent(exerciseId)}/attempts`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ selectedIndex, requestId })
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            activities: payload.activities,
+            session: payload.session
+        };
+    }
+
     async getLatestSession(studentId) {
         const payload = await this.requestJson(
             `/sessions/latest/${encodeURIComponent(studentId)}`

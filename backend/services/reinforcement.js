@@ -41,6 +41,18 @@ export class ReinforcementGenerationUnavailableError extends Error {
     }
 }
 
+export class ReinforcementActivityUnavailableError extends Error {
+    constructor(generationReason = 'local_catalog_unavailable') {
+        super(
+            'No se pudieron generar las flashcards y la práctica. Reintenta cuando Gemini esté disponible.'
+        );
+        this.name = 'ReinforcementActivityUnavailableError';
+        this.status = 422;
+        this.code = 'reinforcement_activity_unavailable';
+        this.generationReason = generationReason;
+    }
+}
+
 export class ReinforcementNotReadyError extends Error {
     constructor(message) {
         super(message);
@@ -295,12 +307,247 @@ export async function generateInitialReinforcementContent(
     };
 }
 
+const ACTIVITY_LIMITS = Object.freeze({
+    front: 240,
+    back: 700,
+    prompt: 500,
+    option: 500,
+    hint: 500,
+    feedback: 700
+});
+
+function normalizeFlashcard(value, allowedSubtopics) {
+    const subtopicId = cleanText(value?.subtopicId, 100);
+    const front = cleanText(value?.front, ACTIVITY_LIMITS.front);
+    const back = cleanText(value?.back, ACTIVITY_LIMITS.back);
+    if (!allowedSubtopics.has(subtopicId) || front.length < 12 ||
+        back.length < 12) return null;
+    return { subtopicId, front, back };
+}
+
+function normalizeExercise(value, allowedSubtopics) {
+    const subtopicId = cleanText(value?.subtopicId, 100);
+    const prompt = cleanText(value?.prompt, ACTIVITY_LIMITS.prompt);
+    const options = Array.isArray(value?.options)
+        ? value.options.map(item => cleanText(item, ACTIVITY_LIMITS.option))
+        : [];
+    const correctIndex = Number(value?.correctIndex);
+    const hint = cleanText(value?.hint, ACTIVITY_LIMITS.hint);
+    const successFeedback = cleanText(
+        value?.successFeedback,
+        ACTIVITY_LIMITS.feedback
+    );
+    const errorExplanation = cleanText(
+        value?.errorExplanation,
+        ACTIVITY_LIMITS.feedback
+    );
+    if (!allowedSubtopics.has(subtopicId) || prompt.length < 20 ||
+        options.length !== 4 || options.some(item => item.length < 3) ||
+        new Set(options).size !== options.length ||
+        !Number.isInteger(correctIndex) || correctIndex < 0 ||
+        correctIndex >= options.length || hint.length < 12 ||
+        successFeedback.length < 12 || errorExplanation.length < 20) {
+        return null;
+    }
+    return {
+        subtopicId,
+        prompt,
+        options,
+        correctIndex,
+        hint,
+        successFeedback,
+        errorExplanation
+    };
+}
+
+export function normalizeReinforcementActivities(payload, contents) {
+    const allowedSubtopics = new Set(contents.map(item => item.subtopicId));
+    const flashcardValues = Array.isArray(payload?.flashcards)
+        ? payload.flashcards
+        : [];
+    const exerciseValues = Array.isArray(payload?.exercises)
+        ? payload.exercises
+        : [];
+    if (flashcardValues.length < 5 || flashcardValues.length > 8 ||
+        exerciseValues.length !== 2) return null;
+
+    const flashcards = flashcardValues.map(value =>
+        normalizeFlashcard(value, allowedSubtopics)
+    );
+    const exercises = exerciseValues.map(value =>
+        normalizeExercise(value, allowedSubtopics)
+    );
+    if (flashcards.some(item => !item) || exercises.some(item => !item)) {
+        return null;
+    }
+    const representedSubtopics = new Set(
+        flashcards.map(item => item.subtopicId)
+    );
+    if (contents.some(item => !representedSubtopics.has(item.subtopicId))) {
+        return null;
+    }
+    return { flashcards, exercises };
+}
+
+function createLocalFlashcards(contents) {
+    const builders = [
+        item => ({
+            subtopicId: item.subtopicId,
+            front: `¿Cuál es el objetivo principal de ${item.subtopicName}?`,
+            back: item.objective
+        }),
+        item => ({
+            subtopicId: item.subtopicId,
+            front: `Explica la idea central de ${item.subtopicName}.`,
+            back: item.explanation
+        }),
+        item => ({
+            subtopicId: item.subtopicId,
+            front: `¿Qué error frecuente debes evitar en ${item.subtopicName}?`,
+            back: item.commonError
+        }),
+        item => ({
+            subtopicId: item.subtopicId,
+            front: `¿Qué muestra el ejemplo resuelto de ${item.subtopicName}?`,
+            back: item.workedExample
+        }),
+        item => ({
+            subtopicId: item.subtopicId,
+            front: `¿Por qué conviene reforzar ${item.subtopicName}?`,
+            back: item.recommendationReason
+        })
+    ];
+    const targetCount = Math.min(8, Math.max(6, contents.length * 2));
+    const flashcards = [];
+    for (let builderIndex = 0;
+        flashcards.length < targetCount;
+        builderIndex += 1) {
+        for (const content of contents) {
+            const builder = builders[builderIndex % builders.length];
+            flashcards.push(builder(content));
+            if (flashcards.length === targetCount) break;
+        }
+    }
+    return flashcards;
+}
+
+function createLocalExercise(content, position) {
+    if (position === 0) {
+        return {
+            subtopicId: content.subtopicId,
+            prompt: `¿Qué acción coincide mejor con el objetivo del refuerzo de ${content.subtopicName}?`,
+            options: [
+                content.objective,
+                `Tomar como regla correcta este error: ${content.commonError}`,
+                'Omitir la explicación y memorizar sólo palabras aisladas.',
+                'Continuar al siguiente tema sin revisar el procedimiento.'
+            ],
+            correctIndex: 0,
+            hint: 'Busca la opción que coincide con el objetivo declarado para este subtema.',
+            successFeedback: 'La elección coincide con el objetivo del refuerzo y orienta la práctica al concepto débil.',
+            errorExplanation: `La confusión que debes evitar es: ${content.commonError}`
+        };
+    }
+    return {
+        subtopicId: content.subtopicId,
+        prompt: `Al practicar ${content.subtopicName}, ¿qué criterio ayuda a evitar la confusión estudiada?`,
+        options: [
+            `Usar el ejemplo resuelto como guía y comprobar el procedimiento antes de responder.`,
+            `Repetir sin comprobar este error: ${content.commonError}`,
+            'Elegir una respuesta por su longitud, sin relacionarla con el concepto.',
+            'Ignorar la pista y dar por terminado el ejercicio.'
+        ],
+        correctIndex: 0,
+        hint: 'Relaciona el ejemplo resuelto con el error frecuente indicado en la explicación.',
+        successFeedback: 'Comprobar el procedimiento con el ejemplo permite detectar la confusión antes de consolidarla.',
+        errorExplanation: `El error no se corrige repitiéndolo ni ignorando el procedimiento. Revisa: ${content.commonError}`
+    };
+}
+
+function createLocalActivities(topic, contents) {
+    if (!getLocalCatalog(topic)) return null;
+    const exercises = [0, 1].map((position) =>
+        createLocalExercise(contents[position % contents.length], position)
+    );
+    return {
+        flashcards: createLocalFlashcards(contents),
+        exercises
+    };
+}
+
+export async function generateReinforcementActivities(
+    { topic, contents },
+    generator = generateWithGemini
+) {
+    const request = [
+        `Tema: ${cleanText(topic, 300)}`,
+        `Contenido de Refuerza: ${JSON.stringify(contents.map(item => ({
+            subtopicId: item.subtopicId,
+            subtopicName: item.subtopicName,
+            objective: item.objective,
+            explanation: item.explanation,
+            workedExample: item.workedExample,
+            commonError: item.commonError
+        })))}`,
+        'Genera entre cinco y ocho flashcards. Cada una debe pertenecer a un subtema exacto.',
+        'Genera exactamente dos ejercicios guiados de opción múltiple con cuatro opciones.',
+        'Cada ejercicio debe incluir pista, retroalimentación de acierto y explicación específica del error.',
+        'No generes una evaluación final ni Tutoría de errores.',
+        'Devuelve exclusivamente JSON válido con este formato:',
+        '{"flashcards":[{"subtopicId":"id exacto","front":"frente","back":"reverso"}],"exercises":[{"subtopicId":"id exacto","prompt":"consigna","options":["a","b","c","d"],"correctIndex":0,"hint":"pista","successFeedback":"retroalimentación","errorExplanation":"explicación del error"}]}'
+    ].join('\n\n');
+    const result = await generator({
+        message: request,
+        systemPrompt: [
+            'Eres un diseñador de práctica guiada educativa.',
+            'No incluyas markdown ni texto fuera del JSON.',
+            'No reveles la respuesta correcta dentro de la consigna o la pista.',
+            'No generes una evaluación final ni Refuerzo Delta.'
+        ].join(' '),
+        history: [],
+        temperature: 0.2,
+        maxOutputTokens: 3200,
+        responseMimeType: 'application/json'
+    });
+
+    if (result.mode === 'gemini') {
+        const activities = normalizeReinforcementActivities(
+            parseJsonObject(result.text),
+            contents
+        );
+        if (activities) {
+            return {
+                ...activities,
+                generationMode: 'gemini',
+                generationReason: null
+            };
+        }
+    }
+
+    const generationReason = result.mode === 'gemini'
+        ? 'invalid_ai_response'
+        : result.reason;
+    const localPayload = createLocalActivities(topic, contents);
+    const localActivities = localPayload
+        ? normalizeReinforcementActivities(localPayload, contents)
+        : null;
+    if (!localActivities) {
+        throw new ReinforcementActivityUnavailableError(generationReason);
+    }
+    return {
+        ...localActivities,
+        generationMode: 'local',
+        generationReason
+    };
+}
+
 export function createReinforcementService({
     sessionRepository,
     reinforcementRepository,
     generator = generateWithGemini
 }) {
     const inFlightInitial = new Map();
+    const inFlightActivities = new Map();
 
     function getInitial(sessionId) {
         const session = sessionRepository.getById(sessionId);
@@ -387,7 +634,129 @@ export function createReinforcementService({
         }
     }
 
-    return { getInitial, createInitial };
+    function getActivities(sessionId) {
+        const session = sessionRepository.getById(sessionId);
+        if (!session) return { session: null, activities: null };
+        return {
+            session,
+            activities: reinforcementRepository.getActivitiesBySession(
+                sessionId
+            )
+        };
+    }
+
+    async function createActivities(sessionId) {
+        const existing = reinforcementRepository.getActivitiesBySession(
+            sessionId
+        );
+        if (existing?.generated) {
+            return {
+                created: false,
+                activities: existing,
+                session: sessionRepository.getById(sessionId)
+            };
+        }
+        const pending = inFlightActivities.get(sessionId);
+        if (pending) {
+            const result = await pending;
+            return result ? { ...result, created: false } : null;
+        }
+
+        const operation = (async () => {
+            const session = sessionRepository.getById(sessionId);
+            if (!session) return null;
+            if (!['reinforcement_available', 'reinforcement_in_progress']
+                .includes(session.status)) {
+                throw new ReinforcementNotReadyError(
+                    'Refuerza no está disponible para generar actividades.'
+                );
+            }
+            const reinforcement = reinforcementRepository
+                .getInitialBySession(sessionId);
+            if (!reinforcement) {
+                throw new ReinforcementNotReadyError(
+                    'Genera primero el contenido inicial de Refuerza.'
+                );
+            }
+            const generated = await generateReinforcementActivities(
+                { topic: session.topic, contents: reinforcement.contents },
+                generator
+            );
+            const stored = reinforcementRepository.createActivities({
+                sessionId,
+                generationMode: generated.generationMode,
+                flashcards: generated.flashcards,
+                exercises: generated.exercises
+            });
+            if (!stored) return null;
+            return {
+                ...stored,
+                session: sessionRepository.getById(sessionId)
+            };
+        })();
+
+        inFlightActivities.set(sessionId, operation);
+        try {
+            return await operation;
+        } finally {
+            inFlightActivities.delete(sessionId);
+        }
+    }
+
+    function markRequirement(sessionId, action) {
+        const session = sessionRepository.getById(sessionId);
+        if (!session) return null;
+        if (!['reinforcement_available', 'reinforcement_in_progress',
+            'assessment_available'].includes(session.status) ||
+            !reinforcementRepository.getInitialBySession(sessionId)) {
+            throw new ReinforcementNotReadyError(
+                'Genera primero el contenido inicial de Refuerza.'
+            );
+        }
+        const activities = reinforcementRepository.markRequirement(
+            sessionId,
+            action
+        );
+        if (!activities) return null;
+        return {
+            activities,
+            session: sessionRepository.getById(sessionId)
+        };
+    }
+
+    function reviewFlashcard(sessionId, input) {
+        const result = reinforcementRepository.reviewFlashcard({
+            sessionId,
+            ...input
+        });
+        if (!result) return null;
+        return {
+            ...result,
+            session: sessionRepository.getById(sessionId)
+        };
+    }
+
+    function answerExercise(sessionId, input) {
+        const result = reinforcementRepository.answerExercise({
+            sessionId,
+            ...input
+        });
+        if (!result) return null;
+        return {
+            ...result,
+            session: sessionRepository.getById(sessionId)
+        };
+    }
+
+    return {
+        getInitial,
+        createInitial,
+        getActivities,
+        createActivities,
+        markRequirement,
+        reviewFlashcard,
+        answerExercise
+    };
 }
 
 export const REINFORCEMENT_JSON_SCHEMA = Object.freeze({
