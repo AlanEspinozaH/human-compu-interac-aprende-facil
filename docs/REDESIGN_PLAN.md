@@ -418,9 +418,9 @@ Colores:
 | 4    | Migraciones y sesiones SQLite                   | Completada  |
 | 5    | Completar Diagnostica                           | Completada  |
 | 6    | Nodos dinámicos de debilidades                  | Completada  |
-| 7A   | Refuerzo inicial                                | Pendiente   |
-| 7B   | Flashcards y práctica guiada                    | Pendiente   |
-| 8A   | Demuestra y evaluación backend                  | Pendiente   |
+| 7A   | Refuerzo inicial                                | Completada  |
+| 7B   | Flashcards y práctica guiada                    | Completada  |
+| 8A   | Demuestra y evaluación backend                  | Completada  |
 | 8B   | Resultados, Refuerzo Delta y límite de intentos | Pendiente   |
 | 9    | Tutor contextual y controles de voz             | Pendiente   |
 | 10   | Integración, accesibilidad y evaluación final   | Pendiente   |

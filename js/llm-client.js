@@ -167,6 +167,54 @@ export class LLMClient {
         };
     }
 
+    async getAssessment(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/assessment`
+        );
+        return {
+            assessment: payload.assessment,
+            session: payload.session
+        };
+    }
+
+    async startAssessment(sessionId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/assessment/start`,
+            { method: 'POST', body: '{}' }
+        );
+        return {
+            created: Boolean(payload.created),
+            assessment: payload.assessment,
+            session: payload.session
+        };
+    }
+
+    async answerAssessment(
+        sessionId,
+        attemptId,
+        questionId,
+        selectedOptionId,
+        requestId
+    ) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/assessment/answers`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    attemptId,
+                    questionId,
+                    selectedOptionId,
+                    requestId
+                })
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            assessment: payload.assessment,
+            session: payload.session
+        };
+    }
+
     async getLatestSession(studentId) {
         const payload = await this.requestJson(
             `/sessions/latest/${encodeURIComponent(studentId)}`

@@ -4,6 +4,10 @@ const INITIAL_STATE = Object.freeze({
         flippedFlashcardId: null,
         visibleHintExerciseIds: [],
         pendingAction: null
+    },
+    assessment: {
+        selectedOptionId: null,
+        pendingAction: null
     }
 });
 
@@ -64,6 +68,35 @@ function reduce(state, action) {
             ...state,
             reinforcement: {
                 ...reinforcement,
+                pendingAction: null
+            }
+        };
+    case 'assessment/reset':
+        return {
+            ...state,
+            assessment: { ...INITIAL_STATE.assessment }
+        };
+    case 'assessment/select-option':
+        return {
+            ...state,
+            assessment: {
+                ...state.assessment,
+                selectedOptionId: action.optionId || null
+            }
+        };
+    case 'assessment/request-started':
+        return {
+            ...state,
+            assessment: {
+                ...state.assessment,
+                pendingAction: action.actionId
+            }
+        };
+    case 'assessment/request-finished':
+        return {
+            ...state,
+            assessment: {
+                ...state.assessment,
                 pendingAction: null
             }
         };

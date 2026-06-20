@@ -210,9 +210,20 @@ class LearningConstellationsApp {
         this.reinforcementError = '';
         this.reinforcementActivities = null;
         this.reinforcementActivitiesLoaded = false;
+        this.assessment = null;
+        this.assessmentLoaded = false;
+        this.assessmentError = '';
         this.uiStore = createStore();
-        this.uiStore.subscribe(() => {
-            this.refreshReinforcementDialog();
+        this.uiStore.subscribe((state, action) => {
+            if (action.type.startsWith('reinforcement/')) {
+                this.refreshReinforcementActivitiesRegion();
+                this.syncReinforcementRequirementControls();
+            }
+            if (action.type === 'assessment/select-option') {
+                this.syncAssessmentSubmitControl();
+            } else if (action.type.startsWith('assessment/')) {
+                this.refreshAssessmentRegion();
+            }
         });
 
         this.init();
@@ -524,6 +535,13 @@ class LearningConstellationsApp {
                 return;
             }
 
+            const assessmentAction = event.target.closest(
+                '[data-assessment-action]'
+            );
+            if (assessmentAction) {
+                this.handleAssessmentAction(assessmentAction);
+                return;
+            }
             const button = event.target.closest('[data-weakness-subtopic-id]');
             if (!button) return;
             this.selectWeakness(button.dataset.weaknessSubtopicId, button);
@@ -535,7 +553,25 @@ class LearningConstellationsApp {
         document.getElementById('stage-placeholder')
             .addEventListener('submit', event => {
                 const form = event.target.closest('[data-guided-exercise-id]');
-                if (form) this.handleGuidedExerciseSubmit(event, form);
+                if (form) {
+                    this.handleGuidedExerciseSubmit(event, form);
+                    return;
+                }
+                const assessmentForm = event.target.closest(
+                    '[data-assessment-question-id]'
+                );
+                if (assessmentForm) {
+                    this.handleAssessmentSubmit(event, assessmentForm);
+                }
+            });
+        document.getElementById('stage-placeholder')
+            .addEventListener('change', event => {
+                if (event.target.matches('input[name="assessment-option"]')) {
+                    this.uiStore.dispatch({
+                        type: 'assessment/select-option',
+                        optionId: event.target.value
+                    });
+                }
             });
         document.getElementById('stage-placeholder')
             .addEventListener('toggle', event => {
@@ -612,6 +648,7 @@ class LearningConstellationsApp {
         this.currentSession = session;
         if (sessionChanged || session?.status === 'diagnostic_pending') {
             this.resetInitialReinforcementState();
+            this.resetAssessmentState();
         }
         if (session?.id) {
             localStorage.setItem(ACTIVE_SESSION_KEY, session.id);
@@ -631,6 +668,13 @@ class LearningConstellationsApp {
         this.reinforcementActivities = null;
         this.reinforcementActivitiesLoaded = false;
         this.uiStore.dispatch({ type: 'reinforcement/reset' });
+    }
+
+    resetAssessmentState() {
+        this.assessment = null;
+        this.assessmentLoaded = false;
+        this.assessmentError = '';
+        this.uiStore.dispatch({ type: 'assessment/reset' });
     }
 
     getStage(stageId) {
@@ -855,6 +899,8 @@ class LearningConstellationsApp {
         placeholder.classList.remove('hidden');
         if (data.id === 'reinforcement' && !data.locked) {
             this.renderReinforcementPlaceholder(placeholder, data);
+        } else if (data.id === 'assessment' && !data.locked) {
+            this.renderAssessment(placeholder);
         } else if (data.id === 'assessment') {
             placeholder.textContent =
                 'Demuestra permanece bloqueado hasta completar Refuerza. No se puede omitir esa etapa.';
@@ -915,7 +961,7 @@ class LearningConstellationsApp {
             return;
         }
 
-        if (this.reinforcementError) {
+        if (this.reinforcementError && !this.initialReinforcement) {
             const error = document.createElement('p');
             error.className = 'reinforcement-error';
             error.setAttribute('role', 'alert');
@@ -1024,10 +1070,14 @@ class LearningConstellationsApp {
         button.type = 'button';
         button.className = 'reinforcement-secondary';
         button.dataset.reinforcementAction = 'example-reviewed';
-        button.disabled = reviewed;
-        button.textContent = reviewed
-            ? 'Ejemplo revisado'
-            : 'Marcar ejemplo como revisado';
+        const pending = Boolean(
+            this.uiStore.getState().reinforcement.pendingAction
+        );
+        button.disabled = reviewed || pending;
+        button.textContent = this.getReinforcementExampleButtonLabel(
+            reviewed,
+            pending
+        );
         section.append(title, paragraph, button);
         container.appendChild(section);
     }
@@ -1038,6 +1088,14 @@ class LearningConstellationsApp {
         const title = document.createElement('h3');
         title.textContent = 'Flashcards y práctica guiada';
         section.appendChild(title);
+
+        if (this.reinforcementError) {
+            const error = document.createElement('p');
+            error.className = 'reinforcement-error';
+            error.setAttribute('role', 'alert');
+            error.textContent = this.reinforcementError;
+            section.appendChild(error);
+        }
 
         if (!this.reinforcementActivitiesLoaded) {
             const status = document.createElement('p');
@@ -1169,8 +1227,13 @@ class LearningConstellationsApp {
             const reviewedAt = card.lastReviewedAt
                 ? new Date(card.lastReviewedAt).toLocaleString('es-PE')
                 : 'sin fecha';
+            const confidence = {
+                5: 'La sabía',
+                3: 'Dudé',
+                1: 'No la sabía'
+            }[card.latestConfidence] || 'Sin registrar';
             review.textContent =
-                `Revisiones: ${card.reviewCount}. Última: ${reviewedAt}.`;
+                `Confianza: ${confidence}. Revisiones: ${card.reviewCount}. Última: ${reviewedAt}.`;
             region.appendChild(review);
         }
         container.appendChild(region);
@@ -1267,6 +1330,46 @@ class LearningConstellationsApp {
     refreshReinforcementDialog() {
         if (this.selectedDialogData?.id !== 'reinforcement') return;
         this.renderNodeDialog(this.selectedDialogData);
+    }
+
+    refreshReinforcementActivitiesRegion() {
+        if (this.selectedDialogData?.id !== 'reinforcement') return;
+        const current = document.querySelector(
+            '#stage-placeholder .reinforcement-activities'
+        );
+        if (!current) {
+            this.refreshReinforcementDialog();
+            return;
+        }
+
+        const container = document.createElement('div');
+        this.renderReinforcementActivities(container);
+        const replacement = container.firstElementChild;
+        if (replacement) current.replaceWith(replacement);
+    }
+
+    getReinforcementExampleButtonLabel(reviewed, pending) {
+        if (reviewed) return 'Ejemplo revisado';
+        return pending ? 'Guardando progreso…' : 'Marcar ejemplo como revisado';
+    }
+
+    syncReinforcementRequirementControls() {
+        if (this.selectedDialogData?.id !== 'reinforcement') return;
+        const reviewed = Boolean(
+            this.reinforcementActivities?.requirements?.exampleReviewed
+        );
+        const pending = Boolean(
+            this.uiStore.getState().reinforcement.pendingAction
+        );
+        document.querySelectorAll(
+            '#stage-placeholder [data-reinforcement-action="example-reviewed"]'
+        ).forEach(button => {
+            button.disabled = reviewed || pending;
+            button.textContent = this.getReinforcementExampleButtonLabel(
+                reviewed,
+                pending
+            );
+        });
     }
 
     async loadInitialReinforcement() {
@@ -1464,6 +1567,258 @@ class LearningConstellationsApp {
         } finally {
             this.finishReinforcementRequest();
         }
+    }
+
+    renderAssessment(container) {
+        const section = document.createElement('section');
+        section.className = 'assessment-workflow';
+        const title = document.createElement('h3');
+        title.textContent = 'Demuestra lo aprendido';
+        section.appendChild(title);
+
+        if (this.assessmentError) {
+            const error = document.createElement('p');
+            error.className = 'assessment-error';
+            error.setAttribute('role', 'alert');
+            error.textContent = this.assessmentError;
+            section.appendChild(error);
+        }
+
+        if (!this.assessmentLoaded) {
+            const status = document.createElement('p');
+            status.className = 'assessment-status';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Preparando o recuperando tu intento guardado…';
+            section.appendChild(status);
+            container.appendChild(section);
+            queueMicrotask(() => this.startAssessment());
+            return;
+        }
+
+        if (!this.assessment) {
+            const status = document.createElement('p');
+            status.className = 'assessment-status';
+            status.textContent =
+                'No se pudo recuperar el intento. Puedes reintentar sin perder el progreso guardado.';
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'assessment-primary';
+            retry.dataset.assessmentAction = 'retry-start';
+            retry.textContent = 'Reintentar';
+            retry.disabled = Boolean(
+                this.uiStore.getState().assessment.pendingAction
+            );
+            section.append(status, retry);
+            container.appendChild(section);
+            return;
+        }
+
+        if (this.assessment.completed) {
+            this.appendAssessmentResult(section);
+        } else {
+            this.appendAssessmentQuestion(section);
+        }
+        container.appendChild(section);
+    }
+
+    appendAssessmentQuestion(container) {
+        const assessment = this.assessment;
+        const question = assessment.currentQuestion;
+        if (!question) {
+            const status = document.createElement('p');
+            status.className = 'assessment-status';
+            status.textContent = 'Recuperando la siguiente pregunta…';
+            container.appendChild(status);
+            return;
+        }
+
+        const progress = document.createElement('p');
+        progress.className = 'assessment-progress';
+        progress.textContent =
+            `Pregunta ${question.position} de ${assessment.totalQuestions}`;
+        const subtopic = document.createElement('p');
+        subtopic.className = 'assessment-subtopic';
+        subtopic.textContent = `Subtema: ${question.subtopicName}`;
+        const form = document.createElement('form');
+        form.className = 'assessment-question';
+        form.dataset.assessmentQuestionId = question.id;
+        const fieldset = document.createElement('fieldset');
+        const pending = Boolean(
+            this.uiStore.getState().assessment.pendingAction
+        );
+        fieldset.disabled = pending;
+        const legend = document.createElement('legend');
+        legend.textContent = question.text;
+        fieldset.appendChild(legend);
+
+        const selectedOptionId =
+            this.uiStore.getState().assessment.selectedOptionId;
+        for (const option of question.options) {
+            const label = document.createElement('label');
+            label.className = 'assessment-option';
+            const input = document.createElement('input');
+            input.type = 'radio';
+            input.name = 'assessment-option';
+            input.value = option.id;
+            input.checked = selectedOptionId === option.id;
+            const optionId = document.createElement('span');
+            optionId.className = 'assessment-option-id';
+            optionId.textContent = option.id;
+            const text = document.createElement('span');
+            text.textContent = option.text;
+            label.append(input, optionId, text);
+            fieldset.appendChild(label);
+        }
+
+        const submit = document.createElement('button');
+        submit.type = 'submit';
+        submit.className = 'assessment-primary';
+        submit.textContent = pending ? 'Guardando…' : 'Guardar respuesta';
+        submit.disabled = pending || !selectedOptionId;
+        fieldset.appendChild(submit);
+        form.appendChild(fieldset);
+        container.append(progress, subtopic, form);
+    }
+
+    appendAssessmentResult(container) {
+        const result = this.assessment.result;
+        const resultSection = document.createElement('section');
+        resultSection.className = result.passed
+            ? 'assessment-result is-passed'
+            : 'assessment-result is-failed';
+        resultSection.tabIndex = -1;
+        const title = document.createElement('h4');
+        title.textContent = result.passed
+            ? 'Demuestra completado'
+            : 'Intento finalizado';
+        const score = document.createElement('p');
+        score.className = 'assessment-score';
+        score.textContent =
+            `${result.correctCount} de ${this.assessment.totalQuestions} respuestas correctas · ${result.score} %`;
+        const status = document.createElement('p');
+        status.textContent = result.passed
+            ? 'Aprobaste al alcanzar al menos cuatro respuestas correctas.'
+            : 'No alcanzaste cuatro respuestas correctas. El intento quedó guardado.';
+        const limitation = document.createElement('p');
+        limitation.className = 'assessment-limitation';
+        limitation.textContent = result.passed
+            ? 'Las respuestas detalladas se conservaron en el backend.'
+            : 'La Tutoría de errores y el Refuerzo Delta se implementarán en una fase posterior.';
+        resultSection.append(title, score, status, limitation);
+        container.appendChild(resultSection);
+    }
+
+    refreshAssessmentRegion() {
+        if (this.selectedDialogData?.id !== 'assessment') return;
+        const current = document.querySelector(
+            '#stage-placeholder .assessment-workflow'
+        );
+        if (!current) {
+            this.renderNodeDialog(this.selectedDialogData);
+            return;
+        }
+        const holder = document.createElement('div');
+        this.renderAssessment(holder);
+        const replacement = holder.firstElementChild;
+        if (replacement) current.replaceWith(replacement);
+    }
+
+    syncAssessmentSubmitControl() {
+        if (this.selectedDialogData?.id !== 'assessment') return;
+        const submit = document.querySelector(
+            '#stage-placeholder [data-assessment-question-id] button[type="submit"]'
+        );
+        if (!submit) return;
+        const state = this.uiStore.getState().assessment;
+        submit.disabled = Boolean(state.pendingAction) ||
+            !state.selectedOptionId;
+    }
+
+    beginAssessmentRequest(actionId) {
+        const state = this.uiStore.getState().assessment;
+        if (state.pendingAction) return false;
+        this.assessmentError = '';
+        this.uiStore.dispatch({
+            type: 'assessment/request-started',
+            actionId
+        });
+        return true;
+    }
+
+    finishAssessmentRequest() {
+        this.uiStore.dispatch({ type: 'assessment/request-finished' });
+    }
+
+    applyAssessmentResult(result) {
+        this.assessment = result.assessment;
+        this.assessmentLoaded = true;
+        this.assessmentError = '';
+        if (result.session) this.setCurrentSession(result.session);
+        this.uiStore.dispatch({
+            type: 'assessment/select-option',
+            optionId: null
+        });
+    }
+
+    async startAssessment() {
+        if (!this.currentSession?.id ||
+            !this.beginAssessmentRequest('start')) return;
+        try {
+            const result = await this.llm.startAssessment(
+                this.currentSession.id
+            );
+            this.applyAssessmentResult(result);
+        } catch (error) {
+            this.assessment = null;
+            this.assessmentLoaded = true;
+            this.assessmentError = error.message;
+        } finally {
+            this.finishAssessmentRequest();
+            this.focusAssessmentContent();
+        }
+    }
+
+    handleAssessmentAction(element) {
+        if (element.dataset.assessmentAction !== 'retry-start') return;
+        this.assessmentLoaded = false;
+        this.startAssessment();
+    }
+
+    async handleAssessmentSubmit(event, form) {
+        event.preventDefault();
+        const question = this.assessment?.currentQuestion;
+        const selectedOptionId =
+            this.uiStore.getState().assessment.selectedOptionId;
+        if (!question || form.dataset.assessmentQuestionId !== question.id ||
+            !selectedOptionId || !this.currentSession?.id ||
+            !this.beginAssessmentRequest(`answer-${question.id}`)) return;
+        try {
+            const result = await this.llm.answerAssessment(
+                this.currentSession.id,
+                this.assessment.attemptId,
+                question.id,
+                selectedOptionId,
+                this.createRequestId()
+            );
+            this.applyAssessmentResult(result);
+        } catch (error) {
+            this.assessmentError = error.message;
+        } finally {
+            this.finishAssessmentRequest();
+            this.focusAssessmentContent();
+        }
+    }
+
+    focusAssessmentContent() {
+        if (this.selectedDialogData?.id !== 'assessment') return;
+        requestAnimationFrame(() => {
+            const target = document.querySelector(
+                '#stage-placeholder .assessment-option input:not([disabled])'
+            ) || document.querySelector(
+                '#stage-placeholder .assessment-result'
+            );
+            target?.focus();
+        });
     }
 
     focusDialogContent(nodeId) {

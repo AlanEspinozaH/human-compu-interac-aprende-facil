@@ -9,6 +9,12 @@ import { db } from './db.js';
 import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
 import { createSessionRepository } from './repositories/sessions.js';
 import { createReinforcementRepository } from './repositories/reinforcement.js';
+import { createAssessmentRepository } from './repositories/assessment.js';
+import {
+    AssessmentGenerationUnavailableError,
+    AssessmentNotReadyError,
+    createAssessmentService
+} from './services/assessment.js';
 import {
     createReinforcementService,
     ReinforcementActivityUnavailableError,
@@ -32,6 +38,11 @@ const reinforcementRepository = createReinforcementRepository(db);
 const reinforcementService = createReinforcementService({
     sessionRepository,
     reinforcementRepository
+});
+const assessmentRepository = createAssessmentRepository(db);
+const assessmentService = createAssessmentService({
+    sessionRepository,
+    assessmentRepository
 });
 
 const __filename = fileURLToPath(import.meta.url);
@@ -421,6 +432,27 @@ function validateGuidedExerciseAnswer(body) {
     };
 }
 
+function validateAssessmentAnswer(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    const attemptId = cleanRequiredString(body.attemptId, 100);
+    const questionId = cleanRequiredString(body.questionId, 100);
+    const requestId = validateRequestId(body.requestId);
+    const selectedOptionId = typeof body.selectedOptionId === 'string'
+        ? body.selectedOptionId.trim().toUpperCase()
+        : '';
+    if (!attemptId) return { error: 'attemptId es obligatorio.' };
+    if (!questionId) return { error: 'questionId es obligatorio.' };
+    if (!requestId) return { error: 'requestId es obligatorio.' };
+    if (!/^[A-D]$/.test(selectedOptionId)) {
+        return { error: 'Selecciona una alternativa válida.' };
+    }
+    return {
+        value: { attemptId, questionId, selectedOptionId, requestId }
+    };
+}
+
 app.get('/api/diagnostic/capabilities', (req, res) => {
     const topic = typeof req.query.topic === 'string'
         ? req.query.topic.trim()
@@ -663,6 +695,77 @@ app.post(
         }
     }
 );
+
+app.get('/api/sessions/:sessionId/assessment', (req, res) => {
+    const result = assessmentService.get(req.params.sessionId);
+    if (!result) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({ ok: true, ...result });
+});
+
+app.post('/api/sessions/:sessionId/assessment/start', async (req, res) => {
+    try {
+        const result = await assessmentService.start(req.params.sessionId);
+        if (!result) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Sesión no encontrada.'
+            });
+        }
+        return res.status(result.created ? 201 : 200).json({
+            ok: true,
+            ...result
+        });
+    } catch (error) {
+        if (error instanceof AssessmentGenerationUnavailableError ||
+            error instanceof AssessmentNotReadyError) {
+            return res.status(error.status).json({
+                ok: false,
+                code: error.code,
+                error: error.message,
+                ...(error.generationReason
+                    ? { generationReason: error.generationReason }
+                    : {})
+            });
+        }
+        console.error('Fallo controlado al iniciar Demuestra.', {
+            reason: error.message
+        });
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo iniciar Demuestra.'
+        });
+    }
+});
+
+app.post('/api/sessions/:sessionId/assessment/answers', (req, res) => {
+    const validation = validateAssessmentAnswer(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = assessmentService.answer(
+            req.params.sessionId,
+            validation.value
+        );
+        if (!result) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Sesión no encontrada.'
+            });
+        }
+        return res.status(result.created ? 201 : 200).json({
+            ok: true,
+            ...result
+        });
+    } catch (error) {
+        return res.status(409).json({
+            ok: false,
+            error: error.message
+        });
+    }
+});
 
 app.patch('/api/sessions/:sessionId/subtopics/:subtopicId', (req, res) => {
     const validation = validateSubtopicActivity(req.body);
@@ -1305,6 +1408,14 @@ app.use((error, req, res, next) => {
     return next(error);
 });
 
-app.listen(PORT, () => {
-    console.log(`Backend Aprende Fácil activo en http://localhost:${PORT}`);
-});
+export function startServer(port = PORT) {
+    return app.listen(port, () => {
+        console.log(`Backend Aprende Fácil activo en http://localhost:${port}`);
+    });
+}
+
+export { app };
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+    startServer();
+}

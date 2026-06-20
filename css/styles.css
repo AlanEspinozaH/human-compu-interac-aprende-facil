@@ -1763,6 +1763,159 @@ body {
     color: #fecaca;
 }
 
+/* Fase 8A: evaluación Demuestra */
+.assessment-workflow {
+    display: grid;
+    gap: 14px;
+}
+
+.assessment-workflow > h3 {
+    color: #86efac;
+}
+
+.assessment-status,
+.assessment-error,
+.assessment-progress,
+.assessment-subtopic {
+    padding: 10px 12px;
+    border-radius: 9px;
+    line-height: 1.45;
+}
+
+.assessment-status {
+    border: 1px solid rgba(74, 222, 128, 0.38);
+    background: rgba(34, 197, 94, 0.1);
+    color: #dcfce7;
+}
+
+.assessment-error {
+    border: 1px solid rgba(248, 113, 113, 0.6);
+    background: rgba(127, 29, 29, 0.3);
+    color: #fecaca;
+}
+
+.assessment-progress {
+    width: fit-content;
+    border: 1px solid rgba(74, 222, 128, 0.42);
+    background: rgba(34, 197, 94, 0.12);
+    color: #bbf7d0;
+    font-weight: 800;
+}
+
+.assessment-subtopic {
+    border-left: 4px solid #22c55e;
+    background: rgba(34, 197, 94, 0.08);
+    color: #dcfce7;
+}
+
+.assessment-question {
+    display: grid;
+    gap: 12px;
+    padding: 18px;
+    border: 1px solid rgba(74, 222, 128, 0.38);
+    border-radius: 13px;
+    background: rgba(20, 83, 45, 0.14);
+}
+
+.assessment-question fieldset {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.assessment-question legend {
+    margin-bottom: 12px;
+    color: #f0fdf4;
+    font-size: 1rem;
+    font-weight: 800;
+    line-height: 1.5;
+}
+
+.assessment-option {
+    display: grid;
+    grid-template-columns: auto 28px 1fr;
+    gap: 9px;
+    align-items: start;
+    padding: 11px 12px;
+    border: 1px solid rgba(134, 239, 172, 0.3);
+    border-radius: 9px;
+    color: #e5e7eb;
+    line-height: 1.45;
+    cursor: pointer;
+}
+
+.assessment-option:has(input:checked) {
+    border-color: #4ade80;
+    background: rgba(34, 197, 94, 0.16);
+}
+
+.assessment-option-id {
+    color: #86efac;
+    font-weight: 850;
+}
+
+.assessment-option:has(input:focus-visible),
+.assessment-primary:focus-visible,
+.assessment-result:focus-visible {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+.assessment-primary {
+    width: fit-content;
+    margin-top: 6px;
+    padding: 10px 14px;
+    border: 1px solid #4ade80;
+    border-radius: 9px;
+    background: #22c55e;
+    color: #052e16;
+    font: inherit;
+    font-weight: 850;
+    cursor: pointer;
+}
+
+.assessment-primary:hover:not(:disabled) {
+    background: #4ade80;
+}
+
+.assessment-primary:disabled {
+    opacity: 0.58;
+    cursor: not-allowed;
+}
+
+.assessment-result {
+    display: grid;
+    gap: 10px;
+    padding: 18px;
+    border: 1px solid rgba(74, 222, 128, 0.45);
+    border-radius: 13px;
+    background: rgba(20, 83, 45, 0.16);
+    color: #dcfce7;
+}
+
+.assessment-result.is-failed {
+    border-color: rgba(251, 191, 36, 0.55);
+    background: rgba(120, 53, 15, 0.18);
+    color: #fef3c7;
+}
+
+.assessment-result h4 {
+    color: inherit;
+    font-size: 1.05rem;
+}
+
+.assessment-score {
+    font-size: 1.05rem;
+    font-weight: 850;
+}
+
+.assessment-limitation {
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 0.86rem;
+}
+
 @media (max-width: 768px) {
     .weakness-navigation {
         top: 148px;
@@ -1773,7 +1926,8 @@ body {
     }
 
     .reinforcement-content-card,
-    .reinforcement-exercise {
+    .reinforcement-exercise,
+    .assessment-question {
         padding: 12px;
     }
 
@@ -1791,7 +1945,8 @@ body {
 @media (prefers-reduced-motion: reduce) {
     .weakness-button,
     .reinforcement-focus-button,
-    .reinforcement-primary {
+    .reinforcement-primary,
+    .assessment-primary {
         transition: none;
     }
 

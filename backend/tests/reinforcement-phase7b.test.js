@@ -153,6 +153,11 @@ test('Fase 7B: flashcards adaptativos y práctica guiada persistente', async t =
     });
 
     await t.test('ofrece pista, segundo intento, feedback y desbloquea sólo al completar', () => {
+        const assessmentAttemptsBefore = database.prepare(`
+            SELECT COUNT(*) AS count
+            FROM assessment_attempts
+            WHERE session_id = ? AND attempt_type = 'assessment'
+        `).get(fixture.sessionId).count;
         let result = service.markRequirement(
             fixture.sessionId,
             'theory_opened'
@@ -176,11 +181,12 @@ test('Fase 7B: flashcards adaptativos y práctica guiada persistente', async t =
         assert.equal(exercise.completed, false);
         assert.ok(exercise.hint);
         assert.ok(exercise.feedback);
+        assert.equal(exercise.latestResult.isCorrect, false);
         assert.equal(result.session.status, 'reinforcement_in_progress');
 
         result = service.answerExercise(fixture.sessionId, {
             exerciseId: firstExercise.id,
-            selectedIndex: 0,
+            selectedIndex: 2,
             requestId: 'exercise-1-second'
         });
         exercise = result.activities.exercises.find(
@@ -188,6 +194,9 @@ test('Fase 7B: flashcards adaptativos y práctica guiada persistente', async t =
         );
         assert.equal(exercise.attemptCount, 2);
         assert.equal(exercise.completed, true);
+        assert.equal(exercise.canRetry, false);
+        assert.equal(exercise.latestResult.isCorrect, false);
+        assert.ok(exercise.feedback);
         assert.equal(result.session.status, 'reinforcement_in_progress');
 
         result = service.answerExercise(fixture.sessionId, {
@@ -205,6 +214,14 @@ test('Fase 7B: flashcards adaptativos y práctica guiada persistente', async t =
             result.session.stages.find(stage => stage.id === 'assessment').status,
             'available'
         );
+        assert.equal(
+            database.prepare(`
+                SELECT COUNT(*) AS count
+                FROM assessment_attempts
+                WHERE session_id = ? AND attempt_type = 'assessment'
+            `).get(fixture.sessionId).count,
+            assessmentAttemptsBefore
+        );
     });
 
     await t.test('reanuda sin exponer claves ni regenerar contenido', () => {
@@ -221,6 +238,9 @@ test('Fase 7B: flashcards adaptativos y práctica guiada persistente', async t =
         assert.equal(restored.flashcards.length, 6);
         assert.equal(restored.exercises.length, 2);
         assert.equal(restored.requirements.allComplete, true);
+        assert.equal(restored.flashcards[0].latestConfidence, 1);
+        assert.equal(restored.flashcards[0].reviewCount, 1);
+        assert.ok(restored.flashcards[0].lastReviewedAt);
         assert.ok(reinforcementProgress.practice.exercises.every(exercise =>
             !Object.hasOwn(exercise, 'correctIndex') &&
             !Object.hasOwn(exercise, 'attempts')
