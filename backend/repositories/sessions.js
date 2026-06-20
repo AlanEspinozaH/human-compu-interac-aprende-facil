@@ -472,6 +472,15 @@ export function createSessionRepository(database) {
         WHERE id = ?
     `);
 
+    const setSubtopicActivity = database.prepare(`
+        UPDATE subtopic_mastery
+        SET active = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+            AND session_id = ?
+            AND classification = 'weakness'
+    `);
+
     const completeAttempt = database.prepare(`
         UPDATE assessment_attempts
         SET score = ?, completed_at = CURRENT_TIMESTAMP
@@ -766,6 +775,18 @@ export function createSessionRepository(database) {
             )
                 ? this.getById(sessionId)
                 : null;
+        },
+
+        setSubtopicActive(sessionId, subtopicId, active) {
+            if (!getSessionRow.get(sessionId)) return null;
+            const result = setSubtopicActivity.run(
+                active ? 1 : 0,
+                subtopicId,
+                sessionId
+            );
+            return result.changes === 1
+                ? this.getById(sessionId)
+                : false;
         }
     };
 }

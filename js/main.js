@@ -81,6 +81,21 @@ const PRIMARY_NODES = [
 ];
 
 const PRIMARY_NODE_IDS = PRIMARY_NODES.map(node => node.id);
+const WEAKNESS_NODE_GROUP = 'active-weaknesses';
+const MAX_VISIBLE_WEAKNESS_NODES = 6;
+const REINFORCEMENT_COLOR = 0x3b82f6;
+const WEAKNESS_POSITION_SLOTS = Object.freeze([
+    [5.9, 2.5, -0.8],
+    [3.6, 5.2, 0.7],
+    [0, 6.4, -0.2],
+    [-3.6, 5.2, 0.9],
+    [-5.9, 2.5, -0.6],
+    [-5.9, -2.5, 0.8],
+    [-3.6, -5.2, -0.9],
+    [0, -6.4, 0.3],
+    [3.6, -5.2, 0.9],
+    [5.9, -2.5, -0.7]
+]);
 
 const SUBJECT_QUIZZES = {
     derivadas: {
@@ -187,6 +202,7 @@ class LearningConstellationsApp {
         this.diagnosticBusy = false;
         this.preparingNewTopic = false;
         this.dialogTrigger = null;
+        this.selectedDialogData = null;
 
         this.init();
     }
@@ -384,10 +400,64 @@ class LearningConstellationsApp {
     }
 
     selectNode(node, trigger = null) {
+        const data = node.userData;
+        if (data.nodeType === 'weakness') {
+            this.selectWeakness(data.subtopicId, trigger, node);
+            return;
+        }
+        if (data.nodeType === 'weakness-group') {
+            this.selectWeaknessGroup(data.subtopicIds, trigger, node);
+            return;
+        }
+        this.openNodeDialog(node, data, trigger);
+    }
+
+    selectWeakness(subtopicId, trigger = null, sceneNode = null) {
+        const subtopic = this.getActiveWeaknesses().find(
+            item => item.id === subtopicId
+        );
+        const reinforcementNode = this.constellation.findNodeById('reinforcement');
+        if (!subtopic || !reinforcementNode) return;
+
+        const stage = this.getStage('reinforcement');
+        this.openNodeDialog(sceneNode || reinforcementNode, {
+            id: 'reinforcement',
+            dialogMode: 'weakness',
+            focusedSubtopic: subtopic,
+            nombre: `Refuerza: ${subtopic.name}`,
+            descripcion: 'Refuerzo enfocado en un punto débil activo del perfil diagnóstico.',
+            estado: this.getStageLabel(stage.status),
+            locked: stage.status === 'locked',
+            color: REINFORCEMENT_COLOR
+        }, trigger);
+    }
+
+    selectWeaknessGroup(subtopicIds, trigger = null, sceneNode = null) {
+        const requestedIds = new Set(subtopicIds || []);
+        const subtopics = this.getActiveWeaknesses().filter(
+            item => requestedIds.has(item.id)
+        );
+        const reinforcementNode = this.constellation.findNodeById('reinforcement');
+        if (!subtopics.length || !reinforcementNode) return;
+
+        const stage = this.getStage('reinforcement');
+        this.openNodeDialog(sceneNode || reinforcementNode, {
+            id: 'reinforcement',
+            dialogMode: 'weakness-group',
+            groupedSubtopics: subtopics,
+            nombre: 'Refuerza: más puntos débiles',
+            descripcion: 'Selecciona el subtema que deseas trabajar primero.',
+            estado: this.getStageLabel(stage.status),
+            locked: stage.status === 'locked',
+            color: REINFORCEMENT_COLOR
+        }, trigger);
+    }
+
+    openNodeDialog(node, data, trigger = null) {
         this.selectedNode = node;
+        this.selectedDialogData = data;
         this.hideNodeTooltip();
         this.constellation.clearHover();
-        const data = node.userData;
         const dialog = document.getElementById('node-dialog');
         const interactionElement = trigger || document.activeElement;
 
@@ -413,6 +483,7 @@ class LearningConstellationsApp {
 
     deselectNode() {
         this.selectedNode = null;
+        this.selectedDialogData = null;
         const dialog = document.getElementById('node-dialog');
         if (dialog.open) dialog.close();
     }
@@ -434,6 +505,16 @@ class LearningConstellationsApp {
                 if (node) this.selectNode(node, button);
             });
         });
+
+        const handleWeaknessSelection = event => {
+            const button = event.target.closest('[data-weakness-subtopic-id]');
+            if (!button) return;
+            this.selectWeakness(button.dataset.weaknessSubtopicId, button);
+        };
+        document.getElementById('weakness-navigation-list')
+            .addEventListener('click', handleWeaknessSelection);
+        document.getElementById('stage-placeholder')
+            .addEventListener('click', handleWeaknessSelection);
 
         document.getElementById('diagnostic-source-form')
             .addEventListener('submit', event => this.handleDiagnosticAnalyze(event));
@@ -469,6 +550,7 @@ class LearningConstellationsApp {
         });
         dialog.addEventListener('close', () => {
             this.selectedNode = null;
+            this.selectedDialogData = null;
             const trigger = this.dialogTrigger;
             this.dialogTrigger = null;
             if (trigger?.isConnected) trigger.focus({ preventScroll: true });
@@ -534,6 +616,145 @@ class LearningConstellationsApp {
         }[status] || 'Bloqueado';
     }
 
+    getActiveWeaknesses() {
+        if (this.preparingNewTopic) return [];
+
+        const uniqueSubtopics = new Map();
+        for (const subtopic of this.currentSession?.subtopics || []) {
+            if (!subtopic?.id || !subtopic.active ||
+                subtopic.classification !== 'weakness') continue;
+            if (!uniqueSubtopics.has(subtopic.id)) {
+                uniqueSubtopics.set(subtopic.id, subtopic);
+            }
+        }
+
+        return [...uniqueSubtopics.values()].sort((left, right) => {
+            const createdOrder = String(left.createdAt || '')
+                .localeCompare(String(right.createdAt || ''));
+            if (createdOrder) return createdOrder;
+            return String(left.conceptId || left.id)
+                .localeCompare(String(right.conceptId || right.id));
+        });
+    }
+
+    hashStableIdentifier(value) {
+        let hash = 2166136261;
+        for (const character of String(value)) {
+            hash ^= character.codePointAt(0);
+            hash = Math.imul(hash, 16777619);
+        }
+        return hash >>> 0;
+    }
+
+    assignWeaknessPositions(items) {
+        const occupiedSlots = new Set();
+        return items.map(item => {
+            const preferredSlot = this.hashStableIdentifier(item.stableId)
+                % WEAKNESS_POSITION_SLOTS.length;
+            let slot = preferredSlot;
+            for (let offset = 0; offset < WEAKNESS_POSITION_SLOTS.length; offset += 1) {
+                const candidate = (preferredSlot + offset)
+                    % WEAKNESS_POSITION_SLOTS.length;
+                if (!occupiedSlots.has(candidate)) {
+                    slot = candidate;
+                    break;
+                }
+            }
+            occupiedSlots.add(slot);
+            return { ...item, position: WEAKNESS_POSITION_SLOTS[slot] };
+        });
+    }
+
+    buildWeaknessNodeData(activeWeaknesses) {
+        const grouped = activeWeaknesses.length > MAX_VISIBLE_WEAKNESS_NODES;
+        const individualLimit = grouped
+            ? MAX_VISIBLE_WEAKNESS_NODES - 1
+            : MAX_VISIBLE_WEAKNESS_NODES;
+        const visibleSubtopics = activeWeaknesses.slice(0, individualLimit);
+        const overflowSubtopics = activeWeaknesses.slice(individualLimit);
+        const items = visibleSubtopics.map(subtopic => ({
+            stableId: subtopic.id,
+            subtopic
+        }));
+
+        if (overflowSubtopics.length) {
+            items.push({
+                stableId: `group:${this.currentSession.id}`,
+                overflowSubtopics
+            });
+        }
+
+        return this.assignWeaknessPositions(items).map(item => {
+            if (item.subtopic) {
+                const subtopic = item.subtopic;
+                return {
+                    id: `weakness:${subtopic.id}`,
+                    nodeType: 'weakness',
+                    subtopicId: subtopic.id,
+                    conceptId: subtopic.conceptId,
+                    nombre: subtopic.name,
+                    descripcion: `Punto débil activo: ${subtopic.name}.`,
+                    estado: 'Reforzar',
+                    locked: false,
+                    color: REINFORCEMENT_COLOR,
+                    position: item.position,
+                    conexiones: ['reinforcement'],
+                    radius: 0.72,
+                    labelScale: [5.4, 1.55]
+                };
+            }
+
+            const count = item.overflowSubtopics.length;
+            return {
+                id: `weakness-group:${this.currentSession.id}`,
+                nodeType: 'weakness-group',
+                subtopicIds: item.overflowSubtopics.map(subtopic => subtopic.id),
+                nombre: `+${count} por reforzar`,
+                descripcion: `${count} puntos débiles activos adicionales.`,
+                estado: 'Ver grupo',
+                locked: false,
+                color: REINFORCEMENT_COLOR,
+                position: item.position,
+                conexiones: ['reinforcement'],
+                radius: 0.82,
+                labelScale: [5.4, 1.55]
+            };
+        });
+    }
+
+    syncActiveWeaknesses() {
+        const activeWeaknesses = this.getActiveWeaknesses();
+        const nodeData = this.buildWeaknessNodeData(activeWeaknesses);
+        this.constellation.syncNodeGroup(WEAKNESS_NODE_GROUP, nodeData);
+        this.renderWeaknessNavigation(activeWeaknesses);
+    }
+
+    renderWeaknessNavigation(activeWeaknesses) {
+        const navigation = document.getElementById('weakness-navigation');
+        const status = document.getElementById('weakness-navigation-status');
+        const list = document.getElementById('weakness-navigation-list');
+        list.replaceChildren();
+
+        navigation.classList.toggle('hidden', !activeWeaknesses.length);
+        if (!activeWeaknesses.length) {
+            status.textContent = '';
+            return;
+        }
+
+        status.textContent = activeWeaknesses.length > MAX_VISIBLE_WEAKNESS_NODES
+            ? `${activeWeaknesses.length} activos. La constelación agrupa los adicionales; todos pueden seleccionarse aquí.`
+            : `${activeWeaknesses.length} activo${activeWeaknesses.length === 1 ? '' : 's'}. Selecciona uno para abrir Refuerza con ese enfoque.`;
+
+        for (const subtopic of activeWeaknesses) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'weakness-button';
+            button.dataset.weaknessSubtopicId = subtopic.id;
+            button.textContent = `Reforzar ${subtopic.name}`;
+            list.appendChild(button);
+        }
+    }
+
     applySessionState() {
         for (const nodeId of PRIMARY_NODE_IDS) {
             const stage = this.getStage(nodeId);
@@ -558,8 +779,15 @@ class LearningConstellationsApp {
             }
         }
 
+        this.syncActiveWeaknesses();
+
         if (this.selectedNode) {
-            const data = this.selectedNode.userData;
+            const data = this.selectedDialogData || this.selectedNode.userData;
+            if (PRIMARY_NODE_IDS.includes(data.id)) {
+                const stage = this.getStage(data.id);
+                data.estado = this.getStageLabel(stage.status);
+                data.locked = stage.status === 'locked';
+            }
             const dialog = document.getElementById('node-dialog');
             dialog.classList.toggle('is-locked', data.locked);
             document.getElementById('dialog-node-state').textContent =
@@ -573,7 +801,7 @@ class LearningConstellationsApp {
         document.getElementById('diagnostic-workflow').classList.add('hidden');
         const placeholder = document.getElementById('stage-placeholder');
         placeholder.classList.add('hidden');
-        placeholder.textContent = '';
+        placeholder.replaceChildren();
 
         if (data.id === 'diagnostic') {
             document.getElementById('diagnostic-workflow').classList.remove('hidden');
@@ -583,8 +811,7 @@ class LearningConstellationsApp {
 
         placeholder.classList.remove('hidden');
         if (data.id === 'reinforcement' && !data.locked) {
-            placeholder.textContent =
-                'Refuerza está disponible. En este prototipo, el contenido personalizado se mostrará aquí en una siguiente entrega.';
+            this.renderReinforcementPlaceholder(placeholder, data);
         } else if (data.id === 'assessment') {
             placeholder.textContent =
                 'Demuestra permanece bloqueado hasta completar Refuerza. No se puede omitir esa etapa.';
@@ -594,10 +821,61 @@ class LearningConstellationsApp {
         }
     }
 
+    renderReinforcementPlaceholder(container, data) {
+        const content = document.createElement('section');
+        content.className = 'reinforcement-focus';
+        const title = document.createElement('h3');
+        const description = document.createElement('p');
+        const note = document.createElement('p');
+        note.className = 'reinforcement-focus-note';
+        note.textContent =
+            'El contenido completo de Refuerza se implementará en la fase siguiente.';
+
+        if (data.dialogMode === 'weakness') {
+            title.textContent = 'Enfoque seleccionado';
+            description.className = 'reinforcement-focus-name';
+            description.textContent = data.focusedSubtopic.name;
+            content.append(title, description, note);
+            container.appendChild(content);
+            return;
+        }
+
+        const subtopics = data.dialogMode === 'weakness-group'
+            ? data.groupedSubtopics
+            : this.getActiveWeaknesses();
+        title.textContent = data.dialogMode === 'weakness-group'
+            ? 'Selecciona un punto débil'
+            : 'Puntos débiles para reforzar';
+        description.textContent = subtopics.length
+            ? 'Elige un subtema para mantener Refuerza enfocado.'
+            : 'No hay puntos débiles activos. Refuerza podrá consolidar los subtemas estudiados.';
+        content.append(title, description);
+
+        if (subtopics.length) {
+            const list = document.createElement('div');
+            list.className = 'reinforcement-focus-list';
+            for (const subtopic of subtopics) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'reinforcement-focus-button';
+                button.dataset.weaknessSubtopicId = subtopic.id;
+                button.textContent = subtopic.name;
+                list.appendChild(button);
+            }
+            content.appendChild(list);
+        }
+
+        content.appendChild(note);
+        container.appendChild(content);
+    }
+
     focusDialogContent(nodeId) {
         requestAnimationFrame(() => {
             if (nodeId !== 'diagnostic') {
-                document.getElementById('dialog-close').focus();
+                const target = document.querySelector(
+                    '#stage-placeholder button:not([disabled])'
+                ) || document.getElementById('dialog-close');
+                target.focus();
                 return;
             }
 
@@ -1724,7 +2002,9 @@ class LearningConstellationsApp {
 
     updateAllNodeStates() {
         if (!this.constellation) return;
-        this.constellation.forEachNode(node => this.updateNodeStateVisual(node));
+        this.constellation.forEachNode(node => {
+            if (node.userData.flowNode) this.updateNodeStateVisual(node);
+        });
     }
 
     updateNodeStateVisual(node) {

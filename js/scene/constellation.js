@@ -190,6 +190,52 @@ export class ConstellationScene {
         this.createConnections();
     }
 
+    syncNodeGroup(groupId, events) {
+        const desiredNodes = new Map(events.map(event => [event.id, event]));
+        const currentNodes = this.nodes.filter(
+            node => node.userData.groupId === groupId
+        );
+        let changed = false;
+
+        for (const node of currentNodes) {
+            if (desiredNodes.has(node.userData.id)) continue;
+            this.removeNode(node);
+            changed = true;
+        }
+
+        for (const eventData of events) {
+            const existing = this.findNodeById(eventData.id);
+            if (!existing) {
+                this.createNode({ ...eventData, groupId });
+                changed = true;
+                continue;
+            }
+
+            const nextPosition = this.getPositionForView(eventData);
+            if (!existing.position.equals(nextPosition)) {
+                existing.position.copy(nextPosition);
+                changed = true;
+            }
+
+            const metadataChanged = [
+                'nombre',
+                'descripcion',
+                'estado',
+                'locked',
+                'color'
+            ].some(key => existing.userData[key] !== eventData[key]);
+            Object.assign(existing.userData, eventData, { groupId });
+            if (metadataChanged) {
+                this.updateNodeMetadata(existing, eventData);
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            this.rebuildConnections();
+        }
+    }
+
     getLinePosition(order) {
         const step = Math.max(1, Number(order) || 1) - 1;
         const x = (step - 2.5) * 11.5;
@@ -289,7 +335,10 @@ export class ConstellationScene {
         context.font = 'bold 19px Arial';
         context.fillStyle = '#ffffff';
         context.textAlign = 'center';
-        context.fillText(name, 160, 34);
+        const displayName = name.length > 28
+            ? `${name.slice(0, 27)}…`
+            : name;
+        context.fillText(displayName, 160, 34);
 
         context.font = '15px Arial';
         context.fillStyle = `#${parentMesh.userData.color.toString(16).padStart(6, '0')}`;
@@ -301,7 +350,9 @@ export class ConstellationScene {
             transparent: true,
             opacity: 0.9
         }));
-        sprite.scale.set(8.7, 2.35, 1);
+        const [labelWidth, labelHeight] = parentMesh.userData.labelScale
+            || [8.7, 2.35];
+        sprite.scale.set(labelWidth, labelHeight, 1);
         sprite.position.y = parentMesh.userData.baseRadius * 3 + 1.2;
         sprite.name = 'label';
         parentMesh.add(sprite);
@@ -318,6 +369,44 @@ export class ConstellationScene {
             });
         });
         this.updateConnectionGeometries();
+    }
+
+    rebuildConnections() {
+        this.clearConnections();
+        this.createConnections();
+    }
+
+    clearConnections() {
+        for (const connection of this.connections) {
+            this.scene.remove(connection.mesh);
+            connection.mesh.geometry.dispose();
+            connection.mesh.material.dispose();
+            this.scene.remove(connection.arrow);
+            connection.arrow.geometry.dispose();
+            connection.arrow.material.dispose();
+        }
+        this.connections = [];
+    }
+
+    removeNode(node) {
+        if (this.hoveredNode === node) {
+            this.hoveredNode = null;
+            this.callbacks.onNodeLeave?.();
+        }
+
+        this.scene.remove(node);
+        this.nodes = this.nodes.filter(candidate => candidate !== node);
+        node.traverse(object => {
+            object.geometry?.dispose();
+            const materials = Array.isArray(object.material)
+                ? object.material
+                : [object.material];
+            for (const material of materials) {
+                if (!material) continue;
+                material.map?.dispose();
+                material.dispose();
+            }
+        });
     }
 
     createConnectionCurve(nodeA, nodeB) {

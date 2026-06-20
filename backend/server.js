@@ -344,6 +344,16 @@ function validateDiagnosticAnswer(body) {
     };
 }
 
+function validateSubtopicActivity(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    if (typeof body.active !== 'boolean') {
+        return { error: 'active debe ser un valor booleano.' };
+    }
+    return { value: { active: body.active } };
+}
+
 app.get('/api/diagnostic/capabilities', (req, res) => {
     const topic = typeof req.query.topic === 'string'
         ? req.query.topic.trim()
@@ -410,6 +420,37 @@ app.get('/api/sessions/:sessionId', (req, res) => {
         return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
     }
     return res.json({ ok: true, session });
+});
+
+app.patch('/api/sessions/:sessionId/subtopics/:subtopicId', (req, res) => {
+    const validation = validateSubtopicActivity(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const session = sessionRepository.setSubtopicActive(
+            req.params.sessionId,
+            req.params.subtopicId,
+            validation.value.active
+        );
+        if (session === null) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        if (session === false) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Debilidad no encontrada en la sesión.'
+            });
+        }
+        return res.json({ ok: true, session });
+    } catch {
+        console.error('Fallo controlado al actualizar una debilidad.');
+        return res.status(400).json({
+            ok: false,
+            error: 'No se pudo actualizar la debilidad.'
+        });
+    }
 });
 
 app.patch('/api/sessions/:sessionId', (req, res) => {
