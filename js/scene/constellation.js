@@ -678,6 +678,80 @@ export class ConstellationScene {
         this.restoreNodeAppearance(node);
     }
 
+    highlightRoute(sourceId, targetId, { reducedMotion = false } = {}) {
+        const source = this.findNodeById(sourceId);
+        const target = this.findNodeById(targetId);
+        if (!source || !target) return;
+
+        const points = this.buildConnectionPoints(source, target);
+        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+        const material = new THREE.LineBasicMaterial({
+            color: 0xf59e0b,
+            transparent: true,
+            opacity: reducedMotion ? 0.9 : 0
+        });
+        const line = new THREE.Line(geometry, material);
+        const arrow = new THREE.Mesh(
+            new THREE.ConeGeometry(0.38, 0.95, 16),
+            new THREE.MeshBasicMaterial({
+                color: 0xf59e0b,
+                transparent: true,
+                opacity: reducedMotion ? 0.9 : 0
+            })
+        );
+        this.scene.add(line);
+        this.scene.add(arrow);
+
+        const dispose = () => {
+            this.scene.remove(line);
+            this.scene.remove(arrow);
+            geometry.dispose();
+            material.dispose();
+            arrow.geometry.dispose();
+            arrow.material.dispose();
+        };
+        if (reducedMotion) {
+            const direction = target.position.clone()
+                .sub(source.position)
+                .normalize();
+            arrow.position.copy(points.at(-2));
+            arrow.quaternion.setFromUnitVectors(
+                new THREE.Vector3(0, 1, 0),
+                direction
+            );
+            window.setTimeout(dispose, 900);
+            return;
+        }
+
+        const startedAt = performance.now();
+        const duration = 1400;
+        const animateRoute = now => {
+            const progress = Math.min(1, (now - startedAt) / duration);
+            const pointIndex = Math.min(
+                points.length - 1,
+                Math.max(1, Math.floor(progress * (points.length - 1)))
+            );
+            geometry.setDrawRange(0, pointIndex + 1);
+            material.opacity = 0.35 + Math.sin(progress * Math.PI) * 0.65;
+            arrow.material.opacity = material.opacity;
+            arrow.position.copy(points[pointIndex]);
+            const previous = points[Math.max(0, pointIndex - 1)];
+            const direction = points[pointIndex].clone()
+                .sub(previous)
+                .normalize();
+            arrow.quaternion.setFromUnitVectors(
+                new THREE.Vector3(0, 1, 0),
+                direction
+            );
+            if (progress < 1) {
+                requestAnimationFrame(animateRoute);
+            } else {
+                dispose();
+            }
+        };
+        requestAnimationFrame(animateRoute);
+    }
+
     start() {
         if (this.animationFrameId !== null) return;
 

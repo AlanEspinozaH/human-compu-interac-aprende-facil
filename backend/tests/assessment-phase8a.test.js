@@ -305,14 +305,25 @@ test('Fase 8A: Demuestra corrige en backend sin revelar claves por HTTP', async 
             'passing-answer-5'
         );
         assert.equal(completed.status, 201);
-        assert.deepEqual(completed.payload.assessment.result, {
-            correctCount: 4,
-            score: 80,
-            passed: true
-        });
+        assert.equal(completed.payload.assessment.result.correctCount, 4);
+        assert.equal(completed.payload.assessment.result.score, 80);
+        assert.equal(completed.payload.assessment.result.passed, true);
+        assert.equal(
+            completed.payload.assessment.result.questionReview.length,
+            5
+        );
+        assert.ok(
+            completed.payload.assessment.result.strengths.length >= 1
+        );
         assert.equal(completed.payload.session.status, 'completed');
         assertNoPrivateKeys(completed.payload);
-        assertNoPrivateValues(completed.payload, privateValues);
+        assert.equal(
+            Object.hasOwn(
+                completed.payload.assessment.result,
+                'correctOptionId'
+            ),
+            false
+        );
         assert.equal(
             db.prepare(`
                 SELECT COUNT(*) AS count
@@ -325,7 +336,7 @@ test('Fase 8A: Demuestra corrige en backend sin revelar claves por HTTP', async 
         );
     });
 
-    await t.test('un intento desaprobado se conserva sin crear Refuerzo Delta', async () => {
+    await t.test('un intento desaprobado se conserva y crea Refuerzo Delta', async () => {
         let response = await request(
             `/sessions/${failingFixture.sessionId}/assessment/start`,
             { method: 'POST', body: '{}' }
@@ -347,11 +358,12 @@ test('Fase 8A: Demuestra corrige en backend sin revelar claves por HTTP', async 
             );
             assessment = response.payload.assessment;
         }
-        assert.deepEqual(assessment.result, {
-            correctCount: 0,
-            score: 0,
-            passed: false
-        });
+        assert.equal(assessment.result.correctCount, 0);
+        assert.equal(assessment.result.score, 0);
+        assert.equal(assessment.result.passed, false);
+        assert.equal(assessment.result.failureCount, 1);
+        assert.equal(assessment.result.affectedConcepts.length > 0, true);
+        assert.equal(assessment.result.questionReview.length, 5);
         assert.equal(response.payload.session.status, 'reinforcement_required');
         assert.equal(
             db.prepare(`
@@ -367,7 +379,7 @@ test('Fase 8A: Demuestra corrige en backend sin revelar claves por HTTP', async 
                 FROM reinforcement_cycles
                 WHERE session_id = ? AND cycle_type = 'delta'
             `).get(failingFixture.sessionId).count,
-            0
+            1
         );
     });
 

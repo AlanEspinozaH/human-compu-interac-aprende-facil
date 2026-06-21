@@ -1955,3 +1955,141 @@ body {
         transform: none;
     }
 }
+
+/* Flujo posterior a Demuestra */
+.assessment-route-announcement,
+.assessment-result-section,
+.assessment-question-review,
+.reinforcement-delta {
+    padding: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.36);
+}
+
+.assessment-result-section,
+.assessment-question-review,
+.reinforcement-delta {
+    display: grid;
+    gap: 12px;
+}
+
+.assessment-result-section h5,
+.assessment-question-review h5,
+.reinforcement-delta > h3 {
+    color: inherit;
+    font-size: 1rem;
+}
+
+.assessment-concept,
+.assessment-review-item,
+.reinforcement-delta-card {
+    padding: 12px;
+    border: 1px solid rgba(251, 191, 36, 0.32);
+    border-radius: 9px;
+    background: rgba(120, 53, 15, 0.12);
+}
+
+.assessment-concept h6,
+.assessment-review-item h6 {
+    margin-bottom: 7px;
+    color: inherit;
+    font-size: 0.94rem;
+}
+
+.assessment-review-item.is-correct {
+    border-color: rgba(74, 222, 128, 0.4);
+    background: rgba(20, 83, 45, 0.16);
+}
+
+.assessment-review-item.is-error {
+    border-color: rgba(251, 191, 36, 0.45);
+}
+
+.assessment-support-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+}
+
+.assessment-secondary {
+    width: fit-content;
+    padding: 9px 12px;
+    border: 1px solid currentColor;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.55);
+    color: inherit;
+    font: inherit;
+    font-weight: 750;
+    cursor: pointer;
+}
+
+.assessment-secondary:disabled {
+    opacity: 0.58;
+    cursor: not-allowed;
+}
+
+.assessment-report-form {
+    display: grid;
+    gap: 7px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.assessment-report-form textarea {
+    width: 100%;
+    resize: vertical;
+    padding: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 7px;
+    background: rgba(2, 6, 23, 0.62);
+    color: #f8fafc;
+    font: inherit;
+}
+
+.assessment-report-status {
+    min-height: 1.25em;
+    color: #bbf7d0;
+    font-size: 0.86rem;
+}
+
+.reinforcement-delta {
+    margin-top: 16px;
+    border-color: rgba(245, 158, 11, 0.5);
+    background: rgba(120, 53, 15, 0.13);
+}
+
+.reinforcement-content-card.is-delta,
+.reinforcement-exercise.is-delta {
+    border-color: rgba(245, 158, 11, 0.48);
+}
+
+.reinforcement-delta-card summary {
+    color: #fef3c7;
+    font-weight: 750;
+    cursor: pointer;
+}
+
+.assessment-secondary:focus-visible,
+.assessment-report-form textarea:focus-visible,
+.reinforcement-delta-card:focus-within {
+    outline: 3px solid #ffffff;
+    outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+    .assessment-support-actions > *,
+    .assessment-report-form .assessment-secondary {
+        width: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .assessment-primary,
+    .assessment-secondary,
+    .reinforcement-delta-card summary {
+        transition: none;
+        scroll-behavior: auto;
+    }
+}

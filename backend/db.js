@@ -31,6 +31,15 @@ const migrations = [
             'migrations',
             '002_reinforcement_cycles.sql'
         )
+    },
+    {
+        version: 3,
+        path: path.join(
+            __dirname,
+            'migrations',
+            '003_post_assessment.sql'
+        ),
+        requiresForeignKeysOff: true
     }
 ];
 
@@ -41,10 +50,29 @@ function runMigrations(database) {
         if (migration.version <= currentVersion) continue;
 
         const sql = fs.readFileSync(migration.path, 'utf8');
-        database.transaction(() => {
-            database.exec(sql);
-            database.pragma(`user_version = ${migration.version}`);
-        })();
+        if (migration.requiresForeignKeysOff) {
+            database.pragma('foreign_keys = OFF');
+            database.pragma('legacy_alter_table = ON');
+        }
+
+        try {
+            database.transaction(() => {
+                database.exec(sql);
+                database.pragma(`user_version = ${migration.version}`);
+            })();
+        } finally {
+            if (migration.requiresForeignKeysOff) {
+                database.pragma('legacy_alter_table = OFF');
+                database.pragma('foreign_keys = ON');
+            }
+        }
+
+        const foreignKeyProblems = database.pragma('foreign_key_check');
+        if (foreignKeyProblems.length) {
+            throw new Error(
+                `La migración ${migration.version} dejó referencias inválidas.`
+            );
+        }
 
         currentVersion = migration.version;
     }

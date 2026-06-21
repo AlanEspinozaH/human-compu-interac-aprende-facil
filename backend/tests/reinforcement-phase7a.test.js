@@ -97,12 +97,12 @@ test('Fase 7A: migración, persistencia e idempotencia', async t => {
         path.join(os.tmpdir(), 'aprende-facil-reinforcement-')
     );
 
-    await t.test('migra user_version 1 a 2 y conserva datos', () => {
+    await t.test('migra user_version 1 a 3 y conserva datos', () => {
         const databasePath = path.join(temporaryDirectory, 'migration.sqlite');
         createVersionOneDatabase(databasePath);
 
         let database = createDatabase(databasePath);
-        assert.equal(database.pragma('user_version', { simple: true }), 2);
+        assert.equal(database.pragma('user_version', { simple: true }), 3);
         assert.equal(
             database.prepare(`
                 SELECT name FROM students WHERE id = 'migration-student'
@@ -121,7 +121,7 @@ test('Fase 7A: migración, persistencia e idempotencia', async t => {
         database.close();
 
         database = createDatabase(databasePath);
-        assert.equal(database.pragma('user_version', { simple: true }), 2);
+        assert.equal(database.pragma('user_version', { simple: true }), 3);
         assert.equal(
             database.prepare(`
                 SELECT COUNT(*) AS count

@@ -86,6 +86,54 @@ function mapContent(row) {
     };
 }
 
+function buildDeltaRequirements(progress, activities) {
+    const reviewedFlashcards = activities.flashcards.filter(
+        item => item.reviewed
+    ).length;
+    const completedExercises = activities.exercises.filter(
+        item => item.completed
+    ).length;
+    const requirements = {
+        theoryOpened: Boolean(progress.theoryOpened),
+        exampleReviewed: Boolean(progress.exampleReviewed),
+        reviewedFlashcards,
+        requiredFlashcards: Math.min(5, activities.flashcards.length),
+        completedExercises,
+        requiredExercises: activities.exercises.length
+    };
+    requirements.allComplete = requirements.theoryOpened &&
+        requirements.exampleReviewed &&
+        reviewedFlashcards >= requirements.requiredFlashcards &&
+        completedExercises === requirements.requiredExercises;
+    return requirements;
+}
+
+function mapDeltaCycle(row, contents) {
+    if (!row) return null;
+    const rawActivities = parseJson(row.activities_json, {
+        flashcards: [],
+        exercises: []
+    });
+    const progress = parseJson(row.progress_json, {});
+    const activities = {
+        flashcards: (rawActivities.flashcards || []).map(card => ({
+            id: card.id,
+            subtopicId: card.subtopicId,
+            subtopicName: card.subtopicName,
+            front: card.front,
+            back: card.back,
+            reviewed: Boolean(card.reviewed)
+        })),
+        exercises: (rawActivities.exercises || []).map(sanitizeExercise)
+    };
+
+    return {
+        ...mapCycle(row, contents),
+        activities,
+        requirements: buildDeltaRequirements(progress, activities)
+    };
+}
+
 function isUniqueConstraint(error) {
     return String(error?.code || '').startsWith('SQLITE_CONSTRAINT');
 }
@@ -96,6 +144,23 @@ export function createReinforcementRepository(database) {
         FROM reinforcement_cycles
         WHERE session_id = ?
             AND cycle_type = 'initial'
+        LIMIT 1
+    `);
+
+    const getDeltaCycleByAttempt = database.prepare(`
+        SELECT *
+        FROM reinforcement_cycles
+        WHERE session_id = ?
+            AND source_attempt_id = ?
+            AND cycle_type = 'delta'
+        LIMIT 1
+    `);
+
+    const getLatestDeltaCycle = database.prepare(`
+        SELECT *
+        FROM reinforcement_cycles
+        WHERE session_id = ? AND cycle_type = 'delta'
+        ORDER BY created_at DESC, rowid DESC
         LIMIT 1
     `);
 
@@ -197,6 +262,29 @@ export function createReinforcementRepository(database) {
         VALUES (?, ?, 'initial', NULL, ?, 'generated')
     `);
 
+    const insertDeltaCycle = database.prepare(`
+        INSERT INTO reinforcement_cycles (
+            id,
+            session_id,
+            cycle_type,
+            source_attempt_id,
+            generation_mode,
+            status,
+            activities_json,
+            progress_json
+        )
+        VALUES (?, ?, 'delta', ?, ?, 'generated', ?, ?)
+    `);
+
+    const updateDeltaCycle = database.prepare(`
+        UPDATE reinforcement_cycles
+        SET status = ?, activities_json = ?, progress_json = ?,
+            completed_at = CASE WHEN ? = 'completed'
+                THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND cycle_type = 'delta'
+    `);
+
     const insertContent = database.prepare(`
         INSERT INTO reinforcement_contents (
             id,
@@ -270,6 +358,31 @@ export function createReinforcementRepository(database) {
             AND status = 'generated'
     `);
 
+    const updateReinforcementStageForDelta = database.prepare(`
+        UPDATE stage_progress
+        SET status = ?, completed_at = CASE
+                WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
+                ELSE NULL
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE session_id = ? AND stage_id = 'reinforcement'
+    `);
+
+    const unlockAssessmentAfterDelta = database.prepare(`
+        UPDATE stage_progress
+        SET status = 'available',
+            progress_json = ?,
+            completed_at = NULL,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE session_id = ? AND stage_id = 'assessment'
+    `);
+
+    const updateSessionAfterDelta = database.prepare(`
+        UPDATE learning_sessions
+        SET status = 'assessment_available', updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'reinforcement_required'
+    `);
+
     const completeInitialCycle = database.prepare(`
         UPDATE reinforcement_cycles
         SET status = 'completed',
@@ -283,6 +396,20 @@ export function createReinforcementRepository(database) {
         if (!cycle) return null;
         const contents = getCycleContents.all(cycle.id).map(mapContent);
         return mapCycle(cycle, contents);
+    }
+
+    function getDeltaByAttempt(sessionId, attemptId) {
+        const cycle = getDeltaCycleByAttempt.get(sessionId, attemptId);
+        if (!cycle) return null;
+        return mapDeltaCycle(
+            cycle,
+            getCycleContents.all(cycle.id).map(mapContent)
+        );
+    }
+
+    function getLatestDeltaBySession(sessionId) {
+        const cycle = getLatestDeltaCycle.get(sessionId);
+        return cycle ? getDeltaByAttempt(sessionId, cycle.source_attempt_id) : null;
     }
 
     function getRawProgress(sessionId) {
@@ -534,8 +661,196 @@ export function createReinforcementRepository(database) {
         return { created: true, cycleId };
     });
 
+    function getRawDeltaState(sessionId, attemptId) {
+        const cycle = getDeltaCycleByAttempt.get(sessionId, attemptId);
+        if (!cycle) return null;
+        return {
+            cycle,
+            activities: parseJson(cycle.activities_json, {
+                flashcards: [],
+                exercises: []
+            }),
+            progress: parseJson(cycle.progress_json, {})
+        };
+    }
+
+    function saveDeltaState(state) {
+        const requirements = buildDeltaRequirements(
+            state.progress,
+            state.activities
+        );
+        const status = requirements.allComplete ? 'completed' : 'in_progress';
+        updateDeltaCycle.run(
+            status,
+            JSON.stringify(state.activities),
+            JSON.stringify(state.progress),
+            status,
+            state.cycle.id
+        );
+        updateReinforcementStageForDelta.run(
+            status,
+            status,
+            state.cycle.session_id
+        );
+        if (requirements.allComplete) {
+            unlockAssessmentAfterDelta.run(
+                JSON.stringify({
+                    unlockedBy: 'reinforcement_delta',
+                    sourceAttemptId: state.cycle.source_attempt_id
+                }),
+                state.cycle.session_id
+            );
+            updateSessionAfterDelta.run(state.cycle.session_id);
+        }
+        return requirements;
+    }
+
+    const createDeltaTransaction = database.transaction((input) => {
+        const existing = getDeltaCycleByAttempt.get(
+            input.sessionId,
+            input.attemptId
+        );
+        if (existing) return false;
+        const session = getSessionState.get(input.sessionId);
+        if (!session) return null;
+        if (session.status !== 'reinforcement_required') {
+            throw new Error('La Tutoría de errores no está disponible en este estado.');
+        }
+        if (!input.contents.length || input.flashcards.length < 5 ||
+            input.flashcards.length > 8 || input.exercises.length !== 2) {
+            throw new Error('La Tutoría de errores no cumple el contrato requerido.');
+        }
+
+        const cycleId = randomUUID();
+        const subtopicNames = new Map(
+            input.contents.map(item => [item.subtopicId, item.subtopicName])
+        );
+        const activities = {
+            flashcards: input.flashcards.map(card => ({
+                id: randomUUID(),
+                subtopicId: card.subtopicId,
+                subtopicName: subtopicNames.get(card.subtopicId) || '',
+                front: card.front,
+                back: card.back,
+                reviewed: false
+            })),
+            exercises: input.exercises.map(exercise => ({
+                ...exercise,
+                id: randomUUID(),
+                subtopicName: subtopicNames.get(exercise.subtopicId) || '',
+                attempts: [],
+                completed: false
+            }))
+        };
+        const progress = {
+            theoryOpened: false,
+            exampleReviewed: false,
+            requestIds: []
+        };
+        insertDeltaCycle.run(
+            cycleId,
+            input.sessionId,
+            input.attemptId,
+            input.generationMode,
+            JSON.stringify(activities),
+            JSON.stringify(progress)
+        );
+        input.contents.forEach((content, index) => {
+            if (!getActiveWeakness.get(content.subtopicId, input.sessionId)) {
+                throw new Error(
+                    'La Tutoría de errores sólo puede usar conceptos afectados.'
+                );
+            }
+            insertContent.run(
+                randomUUID(),
+                cycleId,
+                content.subtopicId,
+                index,
+                content.objective,
+                content.explanation,
+                content.workedExample,
+                content.commonError,
+                content.recommendationReason
+            );
+        });
+        updateReinforcementStageForDelta.run(
+            'available',
+            'available',
+            input.sessionId
+        );
+        return true;
+    });
+
+    const markDeltaRequirementTransaction = database.transaction((input) => {
+        const state = getRawDeltaState(input.sessionId, input.attemptId);
+        if (!state) return null;
+        const field = input.action === 'theory_opened'
+            ? 'theoryOpened'
+            : 'exampleReviewed';
+        state.progress[field] = true;
+        saveDeltaState(state);
+        return true;
+    });
+
+    const reviewDeltaFlashcardTransaction = database.transaction((input) => {
+        const state = getRawDeltaState(input.sessionId, input.attemptId);
+        if (!state) return null;
+        if ((state.progress.requestIds || []).includes(input.requestId)) {
+            return false;
+        }
+        const card = state.activities.flashcards.find(
+            item => item.id === input.flashcardId
+        );
+        if (!card) throw new Error('Flashcard delta no encontrada.');
+        card.reviewed = true;
+        state.progress.requestIds = [
+            ...(state.progress.requestIds || []),
+            input.requestId
+        ].slice(-60);
+        saveDeltaState(state);
+        return true;
+    });
+
+    const answerDeltaExerciseTransaction = database.transaction((input) => {
+        const state = getRawDeltaState(input.sessionId, input.attemptId);
+        if (!state) return null;
+        if ((state.progress.requestIds || []).includes(input.requestId)) {
+            return false;
+        }
+        const exercise = state.activities.exercises.find(
+            item => item.id === input.exerciseId
+        );
+        if (!exercise) throw new Error('Ejercicio delta no encontrado.');
+        if (exercise.completed) throw new Error('El ejercicio delta ya fue completado.');
+        if (!Number.isInteger(input.selectedIndex) || input.selectedIndex < 0 ||
+            input.selectedIndex >= exercise.options.length) {
+            throw new Error('La respuesta seleccionada no es válida.');
+        }
+        const attempts = exercise.attempts || [];
+        if (attempts.length >= 2) {
+            throw new Error('El ejercicio delta no admite más intentos.');
+        }
+        const isCorrect = input.selectedIndex === exercise.correctIndex;
+        attempts.push({
+            requestId: input.requestId,
+            selectedIndex: input.selectedIndex,
+            isCorrect,
+            answeredAt: new Date().toISOString()
+        });
+        exercise.attempts = attempts;
+        exercise.completed = isCorrect || attempts.length === 2;
+        state.progress.requestIds = [
+            ...(state.progress.requestIds || []),
+            input.requestId
+        ].slice(-60);
+        saveDeltaState(state);
+        return true;
+    });
+
     return {
         getInitialBySession,
+        getDeltaByAttempt,
+        getLatestDeltaBySession,
 
         getActivitiesBySession,
 
@@ -586,6 +901,46 @@ export function createReinforcementRepository(database) {
                 if (!reinforcement) throw error;
                 return { created: false, reinforcement };
             }
+        },
+
+        createDelta(input) {
+            try {
+                const created = createDeltaTransaction(input);
+                if (created === null) return null;
+                return {
+                    created,
+                    delta: getDeltaByAttempt(input.sessionId, input.attemptId)
+                };
+            } catch (error) {
+                if (!isUniqueConstraint(error)) throw error;
+                const delta = getDeltaByAttempt(input.sessionId, input.attemptId);
+                if (!delta) throw error;
+                return { created: false, delta };
+            }
+        },
+
+        markDeltaRequirement(input) {
+            const updated = markDeltaRequirementTransaction(input);
+            if (updated === null) return null;
+            return getDeltaByAttempt(input.sessionId, input.attemptId);
+        },
+
+        reviewDeltaFlashcard(input) {
+            const created = reviewDeltaFlashcardTransaction(input);
+            if (created === null) return null;
+            return {
+                created,
+                delta: getDeltaByAttempt(input.sessionId, input.attemptId)
+            };
+        },
+
+        answerDeltaExercise(input) {
+            const created = answerDeltaExerciseTransaction(input);
+            if (created === null) return null;
+            return {
+                created,
+                delta: getDeltaByAttempt(input.sessionId, input.attemptId)
+            };
         }
     };
 }

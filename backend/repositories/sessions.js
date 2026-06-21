@@ -24,6 +24,7 @@ function mapSession(row) {
         studentId: row.student_id,
         topic: row.topic,
         status: row.status,
+        consecutiveAssessmentFailures: row.consecutive_assessment_failures,
         source: row.source_type
             ? {
                 type: row.source_type,
@@ -225,6 +226,7 @@ export function createSessionRepository(database) {
             attempt_number,
             score,
             passed,
+            failure_streak,
             started_at,
             completed_at
         FROM assessment_attempts
@@ -703,6 +705,7 @@ export function createSessionRepository(database) {
     const resetSession = database.prepare(`
         UPDATE learning_sessions
         SET status = 'diagnostic_pending',
+            consecutive_assessment_failures = 0,
             completed_at = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
@@ -767,6 +770,7 @@ export function createSessionRepository(database) {
                 attemptNumber: item.attempt_number,
                 score: item.score,
                 passed: item.passed === null ? null : Boolean(item.passed),
+                failureCount: Number(item.failure_streak || 0),
                 startedAt: item.started_at,
                 completedAt: item.completed_at
             })),

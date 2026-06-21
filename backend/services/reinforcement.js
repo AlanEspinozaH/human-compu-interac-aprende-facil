@@ -53,6 +53,18 @@ export class ReinforcementActivityUnavailableError extends Error {
     }
 }
 
+export class ReinforcementDeltaUnavailableError extends Error {
+    constructor(generationReason = 'local_catalog_unavailable') {
+        super(
+            'No se pudo crear la Tutoría de errores. El intento y sus resultados permanecen guardados; puedes reintentar cuando la IA esté disponible.'
+        );
+        this.name = 'ReinforcementDeltaUnavailableError';
+        this.status = 422;
+        this.code = 'reinforcement_delta_unavailable';
+        this.generationReason = generationReason;
+    }
+}
+
 export class ReinforcementNotReadyError extends Error {
     constructor(message) {
         super(message);
@@ -541,6 +553,120 @@ export async function generateReinforcementActivities(
     };
 }
 
+function normalizeDeltaPayload(payload, affectedConcepts) {
+    const weaknesses = affectedConcepts.map(item => ({
+        id: item.subtopicId,
+        name: item.name,
+        masteryScore: 0
+    }));
+    const contents = normalizeReinforcementPayload(payload, weaknesses);
+    if (!contents) return null;
+    const namedContents = contents.map(item => ({
+        ...item,
+        subtopicName: affectedConcepts.find(
+            concept => concept.subtopicId === item.subtopicId
+        )?.name || ''
+    }));
+    const activities = normalizeReinforcementActivities(
+        payload,
+        namedContents
+    );
+    return activities ? { contents: namedContents, ...activities } : null;
+}
+
+function createLocalDeltaPayload(topic, affectedConcepts, initialContents) {
+    if (!getLocalCatalog(topic)) return null;
+    const initialBySubtopic = new Map(
+        initialContents.map(item => [item.subtopicId, item])
+    );
+    const contents = affectedConcepts.map((concept, position) => {
+        const initial = initialBySubtopic.get(concept.subtopicId);
+        const confusion = concept.confusions
+            .map(item => item.description)
+            .filter(Boolean)
+            .join(' ');
+        const selectedExample = concept.confusions[0];
+        return {
+            subtopicId: concept.subtopicId,
+            subtopicName: concept.name,
+            position,
+            objective: `Corregir la confusión detectada en ${concept.name} y aplicar el criterio correcto en un caso nuevo.`,
+            explanation: initial?.explanation ||
+                `Revisa la relación entre los datos del problema y el concepto ${concept.name}. Identifica primero qué se está preguntando y luego aplica la definición o regla correspondiente.`,
+            workedExample: `Ejemplo alternativo: parte de una situación distinta a la evaluación y explica cada decisión antes de calcular. Para ${concept.name}, contrasta la opción elegida “${selectedExample?.selectedOptionText || 'respuesta seleccionada'}” con el criterio conceptual: ${initial?.objective || confusion}`,
+            commonError: confusion || initial?.commonError ||
+                'Elegir una alternativa plausible sin comprobarla con la definición del concepto.',
+            recommendationReason: `Esta Tutoría de errores se generó por las respuestas del intento de Demuestra y trabaja únicamente ${concept.name}.`
+        };
+    });
+    const activities = createLocalActivities(topic, contents);
+    return activities ? { contents, ...activities } : null;
+}
+
+export async function generateDeltaReinforcement(
+    { topic, attemptNumber, affectedConcepts, initialContents },
+    generator = generateWithGemini
+) {
+    const request = [
+        `Tema: ${cleanText(topic, 300)}`,
+        `Intento de Demuestra: ${attemptNumber}`,
+        `Conceptos y confusiones seleccionadas: ${JSON.stringify(affectedConcepts)}`,
+        'Genera una Tutoría de errores sólo para esos conceptos.',
+        'Incluye una explicación focalizada, un ejemplo nuevo y diferente, entre cinco y ocho flashcards y exactamente dos ejercicios guiados.',
+        'No repitas ni reemplaces el refuerzo inicial.',
+        'No incluyas una tabla completa de claves correctas de la evaluación.',
+        'Devuelve exclusivamente JSON válido con este formato:',
+        '{"contents":[{"subtopicId":"id exacto","objective":"objetivo","explanation":"explicación","workedExample":"ejemplo nuevo","commonError":"confusión seleccionada","recommendationReason":"vínculo con el intento"}],"flashcards":[{"subtopicId":"id exacto","front":"frente","back":"reverso"}],"exercises":[{"subtopicId":"id exacto","prompt":"consigna","options":["a","b","c","d"],"correctIndex":0,"hint":"pista","successFeedback":"retroalimentación","errorExplanation":"explicación"}]}'
+    ].join('\n\n');
+    const result = await generator({
+        message: request,
+        systemPrompt: [
+            'Eres un tutor de errores académico.',
+            'Usa únicamente las confusiones del intento proporcionado.',
+            'No incluyas markdown ni texto fuera del JSON.',
+            'El ejemplo debe ser diferente al de la evaluación y al refuerzo inicial.'
+        ].join(' '),
+        history: [],
+        temperature: 0.2,
+        maxOutputTokens: 4200,
+        responseMimeType: 'application/json'
+    });
+
+    if (result.mode === 'gemini') {
+        const normalized = normalizeDeltaPayload(
+            parseJsonObject(result.text),
+            affectedConcepts
+        );
+        if (normalized) {
+            return {
+                ...normalized,
+                generationMode: 'gemini',
+                generationReason: null
+            };
+        }
+    }
+
+    const generationReason = result.mode === 'gemini'
+        ? 'invalid_ai_response'
+        : result.reason;
+    const localPayload = createLocalDeltaPayload(
+        topic,
+        affectedConcepts,
+        initialContents
+    );
+    const normalizedLocal = localPayload
+        ? normalizeDeltaPayload(localPayload, affectedConcepts)
+        : null;
+    if (!normalizedLocal) {
+        throw new ReinforcementDeltaUnavailableError(generationReason);
+    }
+    return {
+        ...normalizedLocal,
+        generationMode: 'local',
+        generationReason
+    };
+}
+
 export function createReinforcementService({
     sessionRepository,
     reinforcementRepository,
@@ -548,6 +674,7 @@ export function createReinforcementService({
 }) {
     const inFlightInitial = new Map();
     const inFlightActivities = new Map();
+    const inFlightDelta = new Map();
 
     function getInitial(sessionId) {
         const session = sessionRepository.getById(sessionId);
@@ -748,6 +875,106 @@ export function createReinforcementService({
         };
     }
 
+    function getDelta(sessionId, attemptId = null) {
+        const session = sessionRepository.getById(sessionId);
+        if (!session) return { session: null, delta: null };
+        return {
+            session,
+            delta: attemptId
+                ? reinforcementRepository.getDeltaByAttempt(sessionId, attemptId)
+                : reinforcementRepository.getLatestDeltaBySession(sessionId)
+        };
+    }
+
+    async function createDelta(sessionId, attemptId, reviewContext) {
+        const existing = reinforcementRepository.getDeltaByAttempt(
+            sessionId,
+            attemptId
+        );
+        if (existing) {
+            return {
+                created: false,
+                delta: existing,
+                session: sessionRepository.getById(sessionId)
+            };
+        }
+        const key = `${sessionId}:${attemptId}`;
+        if (inFlightDelta.has(key)) {
+            const pending = await inFlightDelta.get(key);
+            return pending ? { ...pending, created: false } : null;
+        }
+        const operation = (async () => {
+            const session = sessionRepository.getById(sessionId);
+            if (!session) return null;
+            if (session.status !== 'reinforcement_required') {
+                throw new ReinforcementNotReadyError(
+                    'La Tutoría de errores requiere una decisión explícita de repaso.'
+                );
+            }
+            if (!reviewContext?.affectedConcepts?.length) {
+                throw new ReinforcementNotReadyError(
+                    'El intento no contiene conceptos afectados para reforzar.'
+                );
+            }
+            const initial = reinforcementRepository.getInitialBySession(sessionId);
+            const generated = await generateDeltaReinforcement({
+                topic: session.topic,
+                attemptNumber: reviewContext.attemptNumber,
+                affectedConcepts: reviewContext.affectedConcepts,
+                initialContents: initial?.contents || []
+            }, generator);
+            const stored = reinforcementRepository.createDelta({
+                sessionId,
+                attemptId,
+                generationMode: generated.generationMode,
+                contents: generated.contents,
+                flashcards: generated.flashcards,
+                exercises: generated.exercises
+            });
+            if (!stored) return null;
+            return {
+                ...stored,
+                session: sessionRepository.getById(sessionId)
+            };
+        })();
+        inFlightDelta.set(key, operation);
+        try {
+            return await operation;
+        } finally {
+            inFlightDelta.delete(key);
+        }
+    }
+
+    function markDeltaRequirement(sessionId, attemptId, action) {
+        const delta = reinforcementRepository.markDeltaRequirement({
+            sessionId,
+            attemptId,
+            action
+        });
+        if (!delta) return null;
+        return { delta, session: sessionRepository.getById(sessionId) };
+    }
+
+    function reviewDeltaFlashcard(sessionId, attemptId, input) {
+        const result = reinforcementRepository.reviewDeltaFlashcard({
+            sessionId,
+            attemptId,
+            ...input
+        });
+        if (!result) return null;
+        return { ...result, session: sessionRepository.getById(sessionId) };
+    }
+
+    function answerDeltaExercise(sessionId, attemptId, input) {
+        const result = reinforcementRepository.answerDeltaExercise({
+            sessionId,
+            attemptId,
+            ...input
+        });
+        if (!result) return null;
+        return { ...result, session: sessionRepository.getById(sessionId) };
+    }
+
     return {
         getInitial,
         createInitial,
@@ -755,7 +982,12 @@ export function createReinforcementService({
         createActivities,
         markRequirement,
         reviewFlashcard,
-        answerExercise
+        answerExercise,
+        getDelta,
+        createDelta,
+        markDeltaRequirement,
+        reviewDeltaFlashcard,
+        answerDeltaExercise
     };
 }
 

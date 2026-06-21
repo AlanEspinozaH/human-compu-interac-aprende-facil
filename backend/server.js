@@ -18,6 +18,7 @@ import {
 import {
     createReinforcementService,
     ReinforcementActivityUnavailableError,
+    ReinforcementDeltaUnavailableError,
     ReinforcementGenerationUnavailableError,
     ReinforcementNotReadyError
 } from './services/reinforcement.js';
@@ -42,7 +43,8 @@ const reinforcementService = createReinforcementService({
 const assessmentRepository = createAssessmentRepository(db);
 const assessmentService = createAssessmentService({
     sessionRepository,
-    assessmentRepository
+    assessmentRepository,
+    reinforcementService
 });
 
 const __filename = fileURLToPath(import.meta.url);
@@ -68,6 +70,8 @@ const SESSION_STATUSES = new Set([
     'assessment_available',
     'assessment_in_progress',
     'reinforcement_required',
+    'support_recommended',
+    'paused',
     'completed'
 ]);
 const STAGE_IDS = new Set(['diagnostic', 'reinforcement', 'assessment']);
@@ -179,6 +183,12 @@ function validateSessionUpdate(body) {
         if (['assessment_available', 'assessment_in_progress']
             .includes(body.status)) {
             return { error: 'Demuestra sólo se desbloquea al completar Refuerza.' };
+        }
+        if (['reinforcement_required', 'support_recommended', 'paused']
+            .includes(body.status)) {
+            return {
+                error: 'Esta transición sólo puede realizarla el flujo validado del backend.'
+            };
         }
         changes.status = body.status;
     }
@@ -428,6 +438,42 @@ function validateGuidedExerciseAnswer(body) {
         value: {
             requestId,
             selectedIndex: body.selectedIndex
+        }
+    };
+}
+
+function validateQuestionReport(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo debe ser un objeto JSON.' };
+    }
+    const attemptId = cleanRequiredString(body.attemptId, 100);
+    const questionId = cleanRequiredString(body.questionId, 100);
+    const requestId = validateRequestId(body.requestId);
+    const selectedOptionId = typeof body.selectedOptionId === 'string'
+        ? body.selectedOptionId.trim().toUpperCase()
+        : '';
+    const comment = body.comment === undefined || body.comment === null
+        ? null
+        : typeof body.comment === 'string'
+            ? body.comment.trim().slice(0, 1000)
+            : null;
+    if (!attemptId) return { error: 'attemptId es obligatorio.' };
+    if (!questionId) return { error: 'questionId es obligatorio.' };
+    if (!requestId) return { error: 'requestId es obligatorio.' };
+    if (!/^[A-D]$/.test(selectedOptionId)) {
+        return { error: 'La alternativa seleccionada no es válida.' };
+    }
+    if (body.comment !== undefined && body.comment !== null &&
+        typeof body.comment !== 'string') {
+        return { error: 'El comentario no es válido.' };
+    }
+    return {
+        value: {
+            attemptId,
+            questionId,
+            selectedOptionId,
+            requestId,
+            comment: comment || null
         }
     };
 }
@@ -739,13 +785,13 @@ app.post('/api/sessions/:sessionId/assessment/start', async (req, res) => {
     }
 });
 
-app.post('/api/sessions/:sessionId/assessment/answers', (req, res) => {
+app.post('/api/sessions/:sessionId/assessment/answers', async (req, res) => {
     const validation = validateAssessmentAnswer(req.body);
     if (validation.error) {
         return res.status(400).json({ ok: false, error: validation.error });
     }
     try {
-        const result = assessmentService.answer(
+        const result = await assessmentService.answer(
             req.params.sessionId,
             validation.value
         );
@@ -766,6 +812,156 @@ app.post('/api/sessions/:sessionId/assessment/answers', (req, res) => {
         });
     }
 });
+
+app.post('/api/sessions/:sessionId/assessment/reports', (req, res) => {
+    const validation = validateQuestionReport(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = assessmentService.reportQuestion(
+            req.params.sessionId,
+            validation.value
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({
+            ok: true,
+            ...result
+        });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+app.get('/api/sessions/:sessionId/reinforcement/delta', (req, res) => {
+    const attemptId = typeof req.query.attemptId === 'string'
+        ? cleanRequiredString(req.query.attemptId, 100)
+        : null;
+    const result = reinforcementService.getDelta(
+        req.params.sessionId,
+        attemptId
+    );
+    if (!result.session) {
+        return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+    }
+    return res.json({ ok: true, ...result });
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/delta/:attemptId', async (req, res) => {
+    try {
+        const context = assessmentRepository.getReviewContext(
+            req.params.attemptId,
+            req.params.sessionId
+        );
+        const result = await reinforcementService.createDelta(
+            req.params.sessionId,
+            req.params.attemptId,
+            context
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({ ok: true, ...result });
+    } catch (error) {
+        if (error instanceof ReinforcementDeltaUnavailableError ||
+            error instanceof ReinforcementNotReadyError) {
+            return res.status(error.status).json({
+                ok: false,
+                code: error.code,
+                error: error.message,
+                ...(error.generationReason
+                    ? { generationReason: error.generationReason }
+                    : {})
+            });
+        }
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/delta/:attemptId/requirements', (req, res) => {
+    const validation = validateReinforcementRequirement(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = reinforcementService.markDeltaRequirement(
+            req.params.sessionId,
+            req.params.attemptId,
+            validation.value.action
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Tutoría no encontrada.' });
+        }
+        return res.json({ ok: true, ...result });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/delta/:attemptId/flashcards/:flashcardId/reviews', (req, res) => {
+    const validation = validateFlashcardReview(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = reinforcementService.reviewDeltaFlashcard(
+            req.params.sessionId,
+            req.params.attemptId,
+            {
+                flashcardId: req.params.flashcardId,
+                ...validation.value
+            }
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Tutoría no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({ ok: true, ...result });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+app.post('/api/sessions/:sessionId/reinforcement/delta/:attemptId/exercises/:exerciseId/attempts', (req, res) => {
+    const validation = validateGuidedExerciseAnswer(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+    try {
+        const result = reinforcementService.answerDeltaExercise(
+            req.params.sessionId,
+            req.params.attemptId,
+            {
+                exerciseId: req.params.exerciseId,
+                ...validation.value
+            }
+        );
+        if (!result) {
+            return res.status(404).json({ ok: false, error: 'Tutoría no encontrada.' });
+        }
+        return res.status(result.created ? 201 : 200).json({ ok: true, ...result });
+    } catch (error) {
+        return res.status(409).json({ ok: false, error: error.message });
+    }
+});
+
+for (const action of ['pause', 'resume', 'retry']) {
+    app.post(`/api/sessions/:sessionId/support/${action}`, async (req, res) => {
+        try {
+            const result = await assessmentService.transitionSupport(
+                req.params.sessionId,
+                action
+            );
+            if (!result) {
+                return res.status(404).json({ ok: false, error: 'Sesión no encontrada.' });
+            }
+            return res.json({ ok: true, ...result });
+        } catch (error) {
+            return res.status(409).json({ ok: false, error: error.message });
+        }
+    });
+}
 
 app.patch('/api/sessions/:sessionId/subtopics/:subtopicId', (req, res) => {
     const validation = validateSubtopicActivity(req.body);

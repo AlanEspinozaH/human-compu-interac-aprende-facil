@@ -211,6 +211,112 @@ export class LLMClient {
         return {
             created: Boolean(payload.created),
             assessment: payload.assessment,
+            delta: payload.delta,
+            deltaGenerationError: payload.deltaGenerationError,
+            session: payload.session
+        };
+    }
+
+    async reportAssessmentQuestion(sessionId, report) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/assessment/reports`,
+            {
+                method: 'POST',
+                body: JSON.stringify(report)
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            report: payload.report,
+            assessment: payload.assessment,
+            session: payload.session
+        };
+    }
+
+    async getDeltaReinforcement(sessionId, attemptId = null) {
+        const query = attemptId
+            ? `?attemptId=${encodeURIComponent(attemptId)}`
+            : '';
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/delta${query}`
+        );
+        return { delta: payload.delta, session: payload.session };
+    }
+
+    async generateDeltaReinforcement(sessionId, attemptId) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/delta/${encodeURIComponent(attemptId)}`,
+            { method: 'POST', body: '{}' }
+        );
+        return {
+            created: Boolean(payload.created),
+            delta: payload.delta,
+            session: payload.session
+        };
+    }
+
+    async markDeltaRequirement(sessionId, attemptId, action) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/delta/${encodeURIComponent(attemptId)}/requirements`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ action })
+            }
+        );
+        return { delta: payload.delta, session: payload.session };
+    }
+
+    async reviewDeltaFlashcard(
+        sessionId,
+        attemptId,
+        flashcardId,
+        confidence,
+        requestId
+    ) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/delta/${encodeURIComponent(attemptId)}/flashcards/${encodeURIComponent(flashcardId)}/reviews`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ confidence, requestId })
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            delta: payload.delta,
+            session: payload.session
+        };
+    }
+
+    async answerDeltaExercise(
+        sessionId,
+        attemptId,
+        exerciseId,
+        selectedIndex,
+        requestId
+    ) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/reinforcement/delta/${encodeURIComponent(attemptId)}/exercises/${encodeURIComponent(exerciseId)}/attempts`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ selectedIndex, requestId })
+            }
+        );
+        return {
+            created: Boolean(payload.created),
+            delta: payload.delta,
+            session: payload.session
+        };
+    }
+
+    async transitionSupport(sessionId, action) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/support/${encodeURIComponent(action)}`,
+            { method: 'POST', body: '{}' }
+        );
+        return {
+            assessment: payload.assessment,
+            delta: payload.delta,
+            deltaGenerationError: payload.deltaGenerationError,
             session: payload.session
         };
     }

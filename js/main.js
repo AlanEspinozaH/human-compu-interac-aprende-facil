@@ -213,6 +213,11 @@ class LearningConstellationsApp {
         this.assessment = null;
         this.assessmentLoaded = false;
         this.assessmentError = '';
+        this.assessmentRouteAnnouncement = '';
+        this.assessmentReportMessages = new Map();
+        this.deltaReinforcement = null;
+        this.deltaReinforcementLoaded = false;
+        this.deltaReinforcementError = '';
         this.uiStore = createStore();
         this.uiStore.subscribe((state, action) => {
             if (action.type.startsWith('reinforcement/')) {
@@ -552,6 +557,20 @@ class LearningConstellationsApp {
             .addEventListener('click', handleWeaknessSelection);
         document.getElementById('stage-placeholder')
             .addEventListener('submit', event => {
+                const deltaExercise = event.target.closest(
+                    '[data-delta-exercise-id]'
+                );
+                if (deltaExercise) {
+                    this.handleDeltaExerciseSubmit(event, deltaExercise);
+                    return;
+                }
+                const reportForm = event.target.closest(
+                    '[data-assessment-report-question-id]'
+                );
+                if (reportForm) {
+                    this.handleAssessmentReportSubmit(event, reportForm);
+                    return;
+                }
                 const form = event.target.closest('[data-guided-exercise-id]');
                 if (form) {
                     this.handleGuidedExerciseSubmit(event, form);
@@ -578,6 +597,10 @@ class LearningConstellationsApp {
                 if (event.target.matches('[data-reinforcement-theory]') &&
                     event.target.open) {
                     this.markReinforcementRequirement('theory_opened');
+                }
+                if (event.target.matches('[data-delta-theory]') &&
+                    event.target.open) {
+                    this.markDeltaRequirement('theory_opened');
                 }
             }, true);
 
@@ -662,6 +685,9 @@ class LearningConstellationsApp {
 
     resetInitialReinforcementState() {
         this.initialReinforcement = null;
+        this.deltaReinforcement = null;
+        this.deltaReinforcementLoaded = false;
+        this.deltaReinforcementError = '';
         this.initialReinforcementLoaded = false;
         this.reinforcementBusy = false;
         this.reinforcementError = '';
@@ -674,6 +700,8 @@ class LearningConstellationsApp {
         this.assessment = null;
         this.assessmentLoaded = false;
         this.assessmentError = '';
+        this.assessmentRouteAnnouncement = '';
+        this.assessmentReportMessages.clear();
         this.uiStore.dispatch({ type: 'assessment/reset' });
     }
 
@@ -1030,6 +1058,7 @@ class LearningConstellationsApp {
         }
 
         this.renderReinforcementActivities(content);
+        this.renderDeltaReinforcement(content);
         container.appendChild(content);
     }
 
@@ -1437,6 +1466,15 @@ class LearningConstellationsApp {
                 type: 'reinforcement/toggle-hint',
                 exerciseId: element.dataset.exerciseId
             });
+        } else if (action === 'generate-delta') {
+            this.generateDeltaReinforcement(element.dataset.attemptId);
+        } else if (action === 'delta-example-reviewed') {
+            this.markDeltaRequirement('example_reviewed');
+        } else if (action === 'review-delta-card') {
+            this.reviewDeltaFlashcard(element.dataset.flashcardId);
+        } else if (action === 'open-assessment') {
+            const node = this.constellation.findNodeById('assessment');
+            if (node) this.selectNode(node, element);
         }
     }
 
@@ -1453,6 +1491,11 @@ class LearningConstellationsApp {
 
     finishReinforcementRequest() {
         this.uiStore.dispatch({ type: 'reinforcement/request-finished' });
+        if (this.selectedDialogData?.id === 'reinforcement' &&
+            !this.deltaReinforcementLoaded &&
+            this.getLatestFailedAssessmentAttemptId()) {
+            queueMicrotask(() => this.refreshReinforcementDialog());
+        }
     }
 
     createRequestId() {
@@ -1564,6 +1607,354 @@ class LearningConstellationsApp {
             this.applyReinforcementActivityResult(result);
         } catch (error) {
             this.reinforcementError = error.message;
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    getLatestFailedAssessmentAttemptId() {
+        const attempts = (this.currentSession?.attempts || [])
+            .filter(item => item.type === 'assessment' && item.passed === false)
+            .sort((left, right) => right.attemptNumber - left.attemptNumber);
+        return this.assessment?.completed && !this.assessment.result?.passed
+            ? this.assessment.attemptId
+            : attempts[0]?.id || null;
+    }
+
+    renderDeltaReinforcement(container) {
+        const attemptId = this.deltaReinforcement?.sourceAttemptId ||
+            this.getLatestFailedAssessmentAttemptId();
+        if (!attemptId) return;
+
+        const section = document.createElement('section');
+        section.className = 'reinforcement-delta';
+        const title = document.createElement('h3');
+        title.textContent = 'Tutoría de errores';
+        section.appendChild(title);
+
+        if (this.deltaReinforcementError) {
+            const error = document.createElement('p');
+            error.className = 'reinforcement-error';
+            error.setAttribute('role', 'alert');
+            error.textContent = this.deltaReinforcementError;
+            section.appendChild(error);
+        }
+
+        if (!this.deltaReinforcementLoaded) {
+            const status = document.createElement('p');
+            status.className = 'reinforcement-status';
+            status.textContent = 'Recuperando la Tutoría de errores guardada…';
+            section.appendChild(status);
+            container.appendChild(section);
+            queueMicrotask(() => this.loadDeltaReinforcement(attemptId));
+            return;
+        }
+
+        const delta = this.deltaReinforcement;
+        if (!delta) {
+            const description = document.createElement('p');
+            description.textContent =
+                'El intento permanece guardado, pero la Tutoría de errores todavía no pudo generarse.';
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'reinforcement-primary';
+            retry.dataset.reinforcementAction = 'generate-delta';
+            retry.dataset.attemptId = attemptId;
+            retry.textContent = 'Reintentar crear Tutoría de errores';
+            retry.disabled = Boolean(
+                this.uiStore.getState().reinforcement.pendingAction
+            );
+            section.append(description, retry);
+            container.appendChild(section);
+            return;
+        }
+
+        const meta = document.createElement('p');
+        meta.className = 'reinforcement-generation-meta';
+        meta.textContent =
+            `Contenido delta vinculado al intento ${delta.sourceAttemptId}. El refuerzo inicial se conserva sin cambios.`;
+        section.appendChild(meta);
+
+        for (const item of delta.contents || []) {
+            const article = document.createElement('article');
+            article.className = 'reinforcement-content-card is-delta';
+            const heading = document.createElement('h4');
+            heading.textContent = item.subtopicName;
+            article.appendChild(heading);
+            this.appendReinforcementField(article, 'Objetivo focalizado', item.objective);
+
+            const theory = document.createElement('details');
+            theory.className = 'reinforcement-content-section reinforcement-theory';
+            theory.dataset.deltaTheory = item.subtopicId;
+            const summary = document.createElement('summary');
+            summary.textContent = 'Abrir explicación de la confusión';
+            const explanation = document.createElement('p');
+            explanation.textContent = item.explanation;
+            theory.append(summary, explanation);
+            article.appendChild(theory);
+
+            this.appendReinforcementField(article, 'Ejemplo diferente', item.workedExample);
+            this.appendReinforcementField(article, 'Confusión detectada', item.commonError);
+            article.appendChild(this.createDeltaExampleReviewButton(delta));
+            section.appendChild(article);
+        }
+
+        this.appendDeltaRequirements(section, delta);
+        this.appendDeltaFlashcards(section, delta);
+        this.appendDeltaExercises(section, delta);
+        if (delta.requirements?.allComplete) {
+            const complete = document.createElement('p');
+            complete.className = 'reinforcement-complete';
+            complete.setAttribute('role', 'status');
+            complete.textContent =
+                'Tutoría de errores completada. Demuestra está disponible para un nuevo intento.';
+            const assessmentButton = document.createElement('button');
+            assessmentButton.type = 'button';
+            assessmentButton.className = 'reinforcement-primary';
+            assessmentButton.dataset.reinforcementAction = 'open-assessment';
+            assessmentButton.textContent = 'Volver a Demuestra';
+            section.append(complete, assessmentButton);
+        }
+        container.appendChild(section);
+    }
+
+    createDeltaExampleReviewButton(delta) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'reinforcement-secondary';
+        button.dataset.reinforcementAction = 'delta-example-reviewed';
+        const reviewed = Boolean(delta.requirements?.exampleReviewed);
+        button.disabled = reviewed || Boolean(
+            this.uiStore.getState().reinforcement.pendingAction
+        );
+        button.textContent = reviewed
+            ? 'Ejemplo delta revisado'
+            : 'Marcar ejemplo delta como revisado';
+        return button;
+    }
+
+    appendDeltaRequirements(container, delta) {
+        const requirements = delta.requirements;
+        const list = document.createElement('ul');
+        list.className = 'reinforcement-requirements';
+        const values = [
+            [requirements.theoryOpened, 'Explicación focalizada abierta'],
+            [requirements.exampleReviewed, 'Ejemplo diferente revisado'],
+            [
+                requirements.reviewedFlashcards >= requirements.requiredFlashcards,
+                `${requirements.reviewedFlashcards} de ${requirements.requiredFlashcards} flashcards delta revisadas`
+            ],
+            [
+                requirements.completedExercises === requirements.requiredExercises,
+                `${requirements.completedExercises} de ${requirements.requiredExercises} ejercicios delta completados`
+            ]
+        ];
+        for (const [completed, label] of values) {
+            const item = document.createElement('li');
+            item.classList.toggle('is-complete', completed);
+            item.textContent = `${completed ? 'Completado:' : 'Pendiente:'} ${label}`;
+            list.appendChild(item);
+        }
+        container.appendChild(list);
+    }
+
+    appendDeltaFlashcards(container, delta) {
+        const heading = document.createElement('h4');
+        heading.textContent = 'Flashcards focalizadas';
+        container.appendChild(heading);
+        for (const card of delta.activities?.flashcards || []) {
+            const details = document.createElement('details');
+            details.className = 'reinforcement-delta-card';
+            const summary = document.createElement('summary');
+            summary.textContent = card.front;
+            const answer = document.createElement('p');
+            answer.textContent = card.back;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'reinforcement-secondary';
+            button.dataset.reinforcementAction = 'review-delta-card';
+            button.dataset.flashcardId = card.id;
+            button.disabled = card.reviewed || Boolean(
+                this.uiStore.getState().reinforcement.pendingAction
+            );
+            button.textContent = card.reviewed
+                ? 'Revisada'
+                : 'Marcar como revisada';
+            details.append(summary, answer, button);
+            container.appendChild(details);
+        }
+    }
+
+    appendDeltaExercises(container, delta) {
+        const heading = document.createElement('h4');
+        heading.textContent = 'Ejercicios focalizados';
+        container.appendChild(heading);
+        for (const [index, exercise] of
+            (delta.activities?.exercises || []).entries()) {
+            const form = document.createElement('form');
+            form.className = 'reinforcement-exercise is-delta';
+            form.dataset.deltaExerciseId = exercise.id;
+            const fieldset = document.createElement('fieldset');
+            fieldset.disabled = exercise.completed || Boolean(
+                this.uiStore.getState().reinforcement.pendingAction
+            );
+            const legend = document.createElement('legend');
+            legend.textContent = `Ejercicio delta ${index + 1}: ${exercise.prompt}`;
+            fieldset.appendChild(legend);
+            exercise.options.forEach((option, optionIndex) => {
+                const label = document.createElement('label');
+                label.className = 'reinforcement-exercise-option';
+                const input = document.createElement('input');
+                input.type = 'radio';
+                input.name = `delta-exercise-${exercise.id}`;
+                input.value = String(optionIndex);
+                input.required = true;
+                label.append(input, document.createTextNode(option));
+                fieldset.appendChild(label);
+            });
+            const hint = document.createElement('p');
+            hint.className = 'reinforcement-hint';
+            hint.textContent = exercise.hint;
+            const submit = document.createElement('button');
+            submit.type = 'submit';
+            submit.className = 'reinforcement-primary';
+            submit.textContent = exercise.canRetry
+                ? 'Enviar segundo intento'
+                : 'Enviar respuesta';
+            fieldset.append(hint, submit);
+            form.appendChild(fieldset);
+            if (exercise.feedback) {
+                const feedback = document.createElement('p');
+                feedback.className = exercise.latestResult?.isCorrect
+                    ? 'reinforcement-feedback is-correct'
+                    : 'reinforcement-feedback is-error';
+                feedback.setAttribute('role', 'status');
+                feedback.textContent = exercise.feedback;
+                form.appendChild(feedback);
+            }
+            container.appendChild(form);
+        }
+    }
+
+    refreshDeltaReinforcementRegion() {
+        if (this.selectedDialogData?.id !== 'reinforcement') return;
+        const current = document.querySelector(
+            '#stage-placeholder .reinforcement-delta'
+        );
+        if (!current) {
+            this.refreshReinforcementDialog();
+            return;
+        }
+        const holder = document.createElement('div');
+        this.renderDeltaReinforcement(holder);
+        const replacement = holder.firstElementChild;
+        if (replacement) current.replaceWith(replacement);
+    }
+
+    applyDeltaResult(result) {
+        this.deltaReinforcement = result.delta;
+        this.deltaReinforcementLoaded = true;
+        this.deltaReinforcementError = '';
+        if (result.session) this.setCurrentSession(result.session);
+        this.refreshDeltaReinforcementRegion();
+    }
+
+    async loadDeltaReinforcement(attemptId) {
+        if (!this.currentSession?.id || this.deltaReinforcementLoaded ||
+            !this.beginReinforcementRequest('load-delta')) return;
+        try {
+            const result = await this.llm.getDeltaReinforcement(
+                this.currentSession.id,
+                attemptId
+            );
+            this.applyDeltaResult(result);
+        } catch (error) {
+            this.deltaReinforcementLoaded = true;
+            this.deltaReinforcementError = error.message;
+            this.refreshDeltaReinforcementRegion();
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async generateDeltaReinforcement(attemptId) {
+        if (!this.currentSession?.id || !attemptId ||
+            !this.beginReinforcementRequest('generate-delta')) return;
+        try {
+            const result = await this.llm.generateDeltaReinforcement(
+                this.currentSession.id,
+                attemptId
+            );
+            this.applyDeltaResult(result);
+        } catch (error) {
+            this.deltaReinforcementLoaded = true;
+            this.deltaReinforcementError = error.message;
+            this.refreshDeltaReinforcementRegion();
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async markDeltaRequirement(action) {
+        const attemptId = this.deltaReinforcement?.sourceAttemptId;
+        if (!attemptId || !this.currentSession?.id ||
+            !this.beginReinforcementRequest(`delta-${action}`)) return;
+        try {
+            const result = await this.llm.markDeltaRequirement(
+                this.currentSession.id,
+                attemptId,
+                action
+            );
+            this.applyDeltaResult(result);
+        } catch (error) {
+            this.deltaReinforcementError = error.message;
+            this.refreshDeltaReinforcementRegion();
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async reviewDeltaFlashcard(flashcardId) {
+        const attemptId = this.deltaReinforcement?.sourceAttemptId;
+        if (!attemptId || !flashcardId || !this.currentSession?.id ||
+            !this.beginReinforcementRequest(`delta-card-${flashcardId}`)) return;
+        try {
+            const result = await this.llm.reviewDeltaFlashcard(
+                this.currentSession.id,
+                attemptId,
+                flashcardId,
+                3,
+                this.createRequestId()
+            );
+            this.applyDeltaResult(result);
+        } catch (error) {
+            this.deltaReinforcementError = error.message;
+            this.refreshDeltaReinforcementRegion();
+        } finally {
+            this.finishReinforcementRequest();
+        }
+    }
+
+    async handleDeltaExerciseSubmit(event, form) {
+        event.preventDefault();
+        const selected = form.querySelector('input[type="radio"]:checked');
+        const attemptId = this.deltaReinforcement?.sourceAttemptId;
+        if (!selected || !attemptId || !this.currentSession?.id ||
+            !this.beginReinforcementRequest(
+                `delta-exercise-${form.dataset.deltaExerciseId}`
+            )) return;
+        try {
+            const result = await this.llm.answerDeltaExercise(
+                this.currentSession.id,
+                attemptId,
+                form.dataset.deltaExerciseId,
+                Number(selected.value),
+                this.createRequestId()
+            );
+            this.applyDeltaResult(result);
+        } catch (error) {
+            this.deltaReinforcementError = error.message;
+            this.refreshDeltaReinforcementRegion();
         } finally {
             this.finishReinforcementRequest();
         }
@@ -1687,25 +2078,255 @@ class LearningConstellationsApp {
             ? 'assessment-result is-passed'
             : 'assessment-result is-failed';
         resultSection.tabIndex = -1;
+
         const title = document.createElement('h4');
         title.textContent = result.passed
             ? 'Demuestra completado'
-            : 'Intento finalizado';
+            : result.supportRecommended
+                ? 'Se recomienda apoyo adicional'
+                : 'Intento finalizado';
         const score = document.createElement('p');
         score.className = 'assessment-score';
         score.textContent =
             `${result.correctCount} de ${this.assessment.totalQuestions} respuestas correctas · ${result.score} %`;
         const status = document.createElement('p');
         status.textContent = result.passed
-            ? 'Aprobaste al alcanzar al menos cuatro respuestas correctas.'
-            : 'No alcanzaste cuatro respuestas correctas. El intento quedó guardado.';
-        const limitation = document.createElement('p');
-        limitation.className = 'assessment-limitation';
-        limitation.textContent = result.passed
-            ? 'Las respuestas detalladas se conservaron en el backend.'
-            : 'La Tutoría de errores y el Refuerzo Delta se implementarán en una fase posterior.';
-        resultSection.append(title, score, status, limitation);
+            ? 'Aprobaste al alcanzar al menos cuatro respuestas correctas. La sesión quedó completada.'
+            : `El intento ${this.assessment.attemptNumber} quedó guardado. Fallos consecutivos: ${result.failureCount}.`;
+        resultSection.append(title, score, status);
+
+        const announcement = document.createElement('p');
+        announcement.className = 'assessment-route-announcement';
+        announcement.setAttribute('role', 'status');
+        announcement.textContent = this.assessmentRouteAnnouncement ||
+            (result.supportRecommended
+                ? 'La sesión permanece en Demuestra y no redirige automáticamente.'
+                : result.passed
+                    ? 'La ruta de aprendizaje está completada.'
+                    : 'Refuerza está disponible para revisar únicamente los errores de este intento.');
+        resultSection.appendChild(announcement);
+
+        if (result.passed) {
+            this.appendAssessmentStrengths(resultSection, result.strengths);
+        } else {
+            this.appendAssessmentAffectedConcepts(
+                resultSection,
+                result.affectedConcepts
+            );
+            if (this.deltaReinforcementError) {
+                const deltaError = document.createElement('p');
+                deltaError.className = 'assessment-error';
+                deltaError.textContent = this.deltaReinforcementError;
+                resultSection.appendChild(deltaError);
+            }
+            if (result.supportRecommended ||
+                this.currentSession?.status === 'paused') {
+                this.appendAssessmentSupportActions(resultSection);
+            } else {
+                const review = document.createElement('button');
+                review.type = 'button';
+                review.className = 'assessment-primary';
+                review.dataset.assessmentAction = 'review-errors';
+                review.textContent = 'Repasar errores en Refuerza';
+                review.disabled = Boolean(
+                    this.uiStore.getState().assessment.pendingAction
+                );
+                resultSection.appendChild(review);
+            }
+        }
+
+        this.appendAssessmentQuestionReview(
+            resultSection,
+            result.questionReview || []
+        );
         container.appendChild(resultSection);
+    }
+
+    appendAssessmentStrengths(container, strengths) {
+        const section = document.createElement('section');
+        section.className = 'assessment-result-section';
+        const title = document.createElement('h5');
+        title.textContent = 'Fortalezas demostradas';
+        const list = document.createElement('ul');
+        for (const strength of strengths || []) {
+            const item = document.createElement('li');
+            item.textContent = strength.name;
+            list.appendChild(item);
+        }
+        if (!list.children.length) {
+            const item = document.createElement('li');
+            item.textContent = 'El puntaje de aprobación quedó registrado.';
+            list.appendChild(item);
+        }
+        section.append(title, list);
+        container.appendChild(section);
+    }
+
+    appendAssessmentAffectedConcepts(container, concepts) {
+        const section = document.createElement('section');
+        section.className = 'assessment-result-section';
+        const title = document.createElement('h5');
+        title.textContent = 'Conceptos que requieren refuerzo';
+        section.appendChild(title);
+        for (const concept of concepts || []) {
+            const article = document.createElement('article');
+            article.className = 'assessment-concept';
+            const heading = document.createElement('h6');
+            heading.textContent = concept.name;
+            const list = document.createElement('ul');
+            for (const confusion of concept.confusions || []) {
+                const item = document.createElement('li');
+                item.textContent = confusion.description;
+                list.appendChild(item);
+            }
+            article.append(heading, list);
+            section.appendChild(article);
+        }
+        container.appendChild(section);
+    }
+
+    appendAssessmentSupportActions(container) {
+        const actions = document.createElement('div');
+        actions.className = 'assessment-support-actions';
+        const pending = Boolean(this.uiStore.getState().assessment.pendingAction);
+        const paused = this.currentSession?.status === 'paused';
+        const definitions = paused
+            ? [
+                ['resume-support', 'Reanudar pantalla de soporte'],
+                ['new-topic', 'Comenzar otro tema']
+            ]
+            : [
+                ['pause-support', 'Pausar sesión'],
+                ['retry-support', 'Intentar nuevamente'],
+                ['copy-summary', 'Copiar resumen para docente'],
+                ['new-topic', 'Comenzar otro tema']
+            ];
+        for (const [action, label] of definitions) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = action === 'retry-support'
+                ? 'assessment-primary'
+                : 'assessment-secondary';
+            button.dataset.assessmentAction = action;
+            button.textContent = label;
+            button.disabled = pending;
+            actions.appendChild(button);
+        }
+        container.appendChild(actions);
+    }
+
+    appendAssessmentQuestionReview(container, questions) {
+        const section = document.createElement('section');
+        section.className = 'assessment-question-review';
+        const title = document.createElement('h5');
+        title.textContent = 'Revisión del intento';
+        const clarification = document.createElement('p');
+        clarification.className = 'assessment-limitation';
+        clarification.textContent =
+            'Se muestra la retroalimentación de tu alternativa. No se presenta una tabla completa de claves correctas.';
+        section.append(title, clarification);
+
+        for (const question of questions) {
+            const article = document.createElement('article');
+            article.className = question.outcome === 'correct'
+                ? 'assessment-review-item is-correct'
+                : 'assessment-review-item is-error';
+            const heading = document.createElement('h6');
+            heading.textContent = `Pregunta ${question.position} · ${question.subtopicName}`;
+            const prompt = document.createElement('p');
+            prompt.textContent = question.questionText;
+            const selected = document.createElement('p');
+            selected.textContent =
+                `Tu alternativa: ${question.selectedOptionId}. ${question.selectedOptionText}`;
+            const feedback = document.createElement('p');
+            feedback.textContent = question.outcome === 'correct'
+                ? `Evidencia favorable: ${question.feedback}`
+                : `Confusión detectada: ${question.confusion}`;
+            article.append(heading, prompt, selected, feedback);
+
+            const form = document.createElement('form');
+            form.className = 'assessment-report-form';
+            form.dataset.assessmentReportQuestionId = question.questionId;
+            form.dataset.selectedOptionId = question.selectedOptionId;
+            const label = document.createElement('label');
+            const textareaId = `assessment-report-${question.questionId}`;
+            label.htmlFor = textareaId;
+            label.textContent = 'Comentario opcional';
+            const textarea = document.createElement('textarea');
+            textarea.id = textareaId;
+            textarea.name = 'comment';
+            textarea.maxLength = 1000;
+            textarea.rows = 2;
+            textarea.disabled = question.reported;
+            const button = document.createElement('button');
+            button.type = 'submit';
+            button.className = 'assessment-secondary';
+            button.textContent = question.reported
+                ? 'Pregunta reportada'
+                : 'Reportar pregunta confusa';
+            button.disabled = question.reported || Boolean(
+                this.uiStore.getState().assessment.pendingAction
+            );
+            form.append(label, textarea, button);
+            const message = document.createElement('p');
+            message.className = 'assessment-report-status';
+            message.setAttribute('role', 'status');
+            message.textContent = this.assessmentReportMessages.get(
+                question.questionId
+            ) || '';
+            form.appendChild(message);
+            article.appendChild(form);
+            section.appendChild(article);
+        }
+        container.appendChild(section);
+    }
+
+    buildTeacherSummary() {
+        const result = this.assessment?.result;
+        const concepts = (result?.affectedConcepts || []).map(concept => {
+            const confusions = concept.confusions
+                .map(item => item.description)
+                .join(' ');
+            return `- ${concept.name}: ${confusions}`;
+        }).join('\n');
+        return [
+            `Tema: ${this.currentSession?.topic || 'Sin tema'}`,
+            `Intento: ${this.assessment?.attemptNumber || ''}`,
+            `Puntuación: ${result?.score ?? 0} %`,
+            `Fallos consecutivos: ${result?.failureCount ?? 0}`,
+            'Conceptos afectados:',
+            concepts || '- Sin detalle disponible.'
+        ].join('\n');
+    }
+
+    async handleAssessmentReportSubmit(event, form) {
+        event.preventDefault();
+        const questionId = form.dataset.assessmentReportQuestionId;
+        if (!questionId || !this.assessment?.attemptId ||
+            !this.currentSession?.id ||
+            !this.beginAssessmentRequest(`report-${questionId}`)) return;
+        try {
+            const result = await this.llm.reportAssessmentQuestion(
+                this.currentSession.id,
+                {
+                    attemptId: this.assessment.attemptId,
+                    questionId,
+                    selectedOptionId: form.dataset.selectedOptionId,
+                    comment: form.elements.comment.value.trim(),
+                    requestId: this.createRequestId()
+                }
+            );
+            this.assessmentReportMessages.set(
+                questionId,
+                'Reporte guardado. La puntuación no fue modificada.'
+            );
+            this.applyAssessmentResult(result);
+        } catch (error) {
+            this.assessmentReportMessages.set(questionId, error.message);
+        } finally {
+            this.finishAssessmentRequest();
+            this.focusAssessmentContent();
+        }
     }
 
     refreshAssessmentRegion() {
@@ -1750,23 +2371,54 @@ class LearningConstellationsApp {
     }
 
     applyAssessmentResult(result) {
+        const previousAssessment = this.assessment;
         this.assessment = result.assessment;
         this.assessmentLoaded = true;
         this.assessmentError = '';
+        if (Object.hasOwn(result, 'delta')) {
+            this.deltaReinforcement = result.delta || null;
+            this.deltaReinforcementLoaded = true;
+        }
+        if (result.deltaGenerationError) {
+            this.deltaReinforcementError = result.deltaGenerationError.message;
+            this.deltaReinforcementLoaded = true;
+        }
         if (result.session) this.setCurrentSession(result.session);
         this.uiStore.dispatch({
             type: 'assessment/select-option',
             optionId: null
         });
+
+        const justFailed = !previousAssessment?.completed &&
+            this.assessment?.completed &&
+            !this.assessment.result?.passed;
+        if (justFailed) {
+            if (this.assessment.result.supportRecommended) {
+                this.assessmentRouteAnnouncement =
+                    'Se alcanzó el tercer fallo consecutivo. La sesión permanece en Demuestra y recomienda apoyo adicional.';
+            } else {
+                this.assessmentRouteAnnouncement =
+                    'Demuestra habilitó Refuerza para revisar los conceptos afectados. No se realizó una redirección automática.';
+                this.constellation.highlightRoute(
+                    'assessment',
+                    'reinforcement',
+                    {
+                        reducedMotion: window.matchMedia(
+                            '(prefers-reduced-motion: reduce)'
+                        ).matches
+                    }
+                );
+            }
+        }
     }
 
     async startAssessment() {
         if (!this.currentSession?.id ||
             !this.beginAssessmentRequest('start')) return;
         try {
-            const result = await this.llm.startAssessment(
-                this.currentSession.id
-            );
+            const result = this.currentSession.status === 'assessment_available'
+                ? await this.llm.startAssessment(this.currentSession.id)
+                : await this.llm.getAssessment(this.currentSession.id);
             this.applyAssessmentResult(result);
         } catch (error) {
             this.assessment = null;
@@ -1778,10 +2430,58 @@ class LearningConstellationsApp {
         }
     }
 
-    handleAssessmentAction(element) {
-        if (element.dataset.assessmentAction !== 'retry-start') return;
-        this.assessmentLoaded = false;
-        this.startAssessment();
+    async handleAssessmentAction(element) {
+        const action = element.dataset.assessmentAction;
+        if (action === 'retry-start') {
+            this.assessmentLoaded = false;
+            this.startAssessment();
+            return;
+        }
+        if (action === 'review-errors') {
+            const node = this.constellation.findNodeById('reinforcement');
+            if (node) this.selectNode(node, element);
+            return;
+        }
+        if (action === 'new-topic') {
+            this.prepareNewTopic();
+            return;
+        }
+        if (action === 'copy-summary') {
+            try {
+                await navigator.clipboard.writeText(this.buildTeacherSummary());
+                this.assessmentRouteAnnouncement =
+                    'Resumen copiado para compartir con un docente o tutor.';
+            } catch {
+                this.assessmentError =
+                    'No se pudo copiar el resumen. Revisa el permiso del portapapeles.';
+            }
+            this.refreshAssessmentRegion();
+            return;
+        }
+        const supportActions = {
+            'pause-support': 'pause',
+            'resume-support': 'resume',
+            'retry-support': 'retry'
+        };
+        const supportAction = supportActions[action];
+        if (!supportAction || !this.currentSession?.id ||
+            !this.beginAssessmentRequest(action)) return;
+        try {
+            const result = await this.llm.transitionSupport(
+                this.currentSession.id,
+                supportAction
+            );
+            this.applyAssessmentResult(result);
+            if (supportAction === 'retry') {
+                const node = this.constellation.findNodeById('reinforcement');
+                if (node) this.selectNode(node, element);
+            }
+        } catch (error) {
+            this.assessmentError = error.message;
+        } finally {
+            this.finishAssessmentRequest();
+            this.focusAssessmentContent();
+        }
     }
 
     async handleAssessmentSubmit(event, form) {

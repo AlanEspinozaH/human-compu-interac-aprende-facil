@@ -376,6 +376,7 @@ export async function generateAssessmentQuestions(
 export function createAssessmentService({
     sessionRepository,
     assessmentRepository,
+    reinforcementService,
     generator = generateWithGemini
 }) {
     const inFlightStarts = new Map();
@@ -384,7 +385,7 @@ export function createAssessmentService({
         const session = sessionRepository.getById(sessionId);
         if (!session) return null;
         const existing = assessmentRepository.getBySession(sessionId);
-        if (existing) {
+        if (existing && !existing.completed) {
             return { created: false, assessment: existing, session };
         }
         if (session.status !== 'assessment_available') {
@@ -431,8 +432,45 @@ export function createAssessmentService({
         };
     }
 
-    function answer(sessionId, input) {
+    async function answer(sessionId, input) {
         const result = assessmentRepository.answer({ sessionId, ...input });
+        if (!result) return null;
+        let delta = null;
+        let deltaGenerationError = null;
+        const assessment = result.assessment;
+        if (assessment?.completed && !assessment.result.passed &&
+            !assessment.result.supportRecommended) {
+            const context = assessmentRepository.getReviewContext(
+                assessment.attemptId,
+                sessionId
+            );
+            try {
+                const deltaResult = await reinforcementService.createDelta(
+                    sessionId,
+                    assessment.attemptId,
+                    context
+                );
+                delta = deltaResult?.delta || null;
+            } catch (error) {
+                deltaGenerationError = {
+                    code: error.code || 'reinforcement_delta_failed',
+                    message: error.message
+                };
+            }
+        }
+        return {
+            ...result,
+            delta,
+            deltaGenerationError,
+            session: sessionRepository.getById(sessionId)
+        };
+    }
+
+    function reportQuestion(sessionId, input) {
+        const result = assessmentRepository.reportQuestion({
+            sessionId,
+            ...input
+        });
         if (!result) return null;
         return {
             ...result,
@@ -440,5 +478,46 @@ export function createAssessmentService({
         };
     }
 
-    return { get, start, answer };
+    async function transitionSupport(sessionId, action) {
+        const transition = assessmentRepository.transitionSupport(
+            sessionId,
+            action
+        );
+        if (!transition) return null;
+        let delta = null;
+        let deltaGenerationError = null;
+        if (action === 'retry' && transition.attemptId) {
+            const context = assessmentRepository.getReviewContext(
+                transition.attemptId,
+                sessionId
+            );
+            try {
+                const result = await reinforcementService.createDelta(
+                    sessionId,
+                    transition.attemptId,
+                    context
+                );
+                delta = result?.delta || null;
+            } catch (error) {
+                deltaGenerationError = {
+                    code: error.code || 'reinforcement_delta_failed',
+                    message: error.message
+                };
+            }
+        }
+        return {
+            delta,
+            deltaGenerationError,
+            assessment: assessmentRepository.getBySession(sessionId),
+            session: sessionRepository.getById(sessionId)
+        };
+    }
+
+    return {
+        get,
+        start,
+        answer,
+        reportQuestion,
+        transitionSupport
+    };
 }
