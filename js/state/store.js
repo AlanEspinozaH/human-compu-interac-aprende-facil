@@ -8,6 +8,14 @@ const INITIAL_STATE = Object.freeze({
     assessment: {
         selectedOptionId: null,
         pendingAction: null
+    },
+    tutor: {
+        messages: [],
+        context: null,
+        pending: false,
+        speaking: false,
+        listening: false,
+        status: ''
     }
 });
 
@@ -98,6 +106,71 @@ function reduce(state, action) {
             assessment: {
                 ...state.assessment,
                 pendingAction: null
+            }
+        };
+    case 'tutor/reset':
+        return {
+            ...state,
+            tutor: { ...INITIAL_STATE.tutor }
+        };
+    case 'tutor/set-context':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                context: action.context || null
+            }
+        };
+    case 'tutor/add-message':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                messages: [
+                    ...state.tutor.messages,
+                    action.message
+                ].slice(-24)
+            }
+        };
+    case 'tutor/request-started':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                pending: true,
+                status: 'El Tutor está preparando una respuesta.'
+            }
+        };
+    case 'tutor/request-finished':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                pending: false
+            }
+        };
+    case 'tutor/set-status':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                status: action.status || ''
+            }
+        };
+    case 'tutor/set-speaking':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                speaking: Boolean(action.speaking)
+            }
+        };
+    case 'tutor/set-listening':
+        return {
+            ...state,
+            tutor: {
+                ...state.tutor,
+                listening: Boolean(action.listening)
             }
         };
     default:

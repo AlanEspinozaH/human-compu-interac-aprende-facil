@@ -321,6 +321,32 @@ export class LLMClient {
         };
     }
 
+    async askTutor(sessionId, {
+        message,
+        activeNodeId,
+        visibleContent,
+        history
+    }) {
+        const payload = await this.requestJson(
+            `/sessions/${encodeURIComponent(sessionId)}/tutor`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    message,
+                    activeNodeId,
+                    visibleContent,
+                    history
+                })
+            }
+        );
+        return {
+            text: payload.text,
+            mode: payload.mode,
+            restricted: Boolean(payload.restricted),
+            context: payload.context
+        };
+    }
+
     async getLatestSession(studentId) {
         const payload = await this.requestJson(
             `/sessions/latest/${encodeURIComponent(studentId)}`

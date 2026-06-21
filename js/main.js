@@ -187,6 +187,8 @@ class LearningConstellationsApp {
         this.llm.setTemperature(this.currentTemperature);
         this.lastAgentResponse = '';
         this.isListening = false;
+        this.speechRecognition = null;
+        this.tutorDialogTrigger = null;
         this.currentVoiceProfile = 'tutor';
         this.currentAudio = null;
         this.ttsAbortController = null;
@@ -228,6 +230,9 @@ class LearningConstellationsApp {
                 this.syncAssessmentSubmitControl();
             } else if (action.type.startsWith('assessment/')) {
                 this.refreshAssessmentRegion();
+            }
+            if (action.type.startsWith('tutor/')) {
+                this.syncTutorUi(state.tutor, action);
             }
         });
 
@@ -525,6 +530,12 @@ class LearningConstellationsApp {
         document.getElementById('btn-new-topic').addEventListener('click', () => {
             this.prepareNewTopic();
         });
+        document.getElementById('btn-tutor').addEventListener('click', event => {
+            this.openTutor(event.currentTarget);
+        });
+        document.getElementById('dialog-tutor').addEventListener('click', event => {
+            this.openTutor(event.currentTarget);
+        });
 
         document.querySelectorAll('[data-node-id]').forEach(button => {
             button.addEventListener('click', () => {
@@ -643,6 +654,33 @@ class LearningConstellationsApp {
             this.dialogTrigger = null;
             if (trigger?.isConnected) trigger.focus({ preventScroll: true });
         });
+
+        const tutorDialog = document.getElementById('tutor-dialog');
+        document.getElementById('tutor-close').addEventListener('click', () => {
+            tutorDialog.close();
+        });
+        document.getElementById('tutor-form').addEventListener(
+            'submit',
+            event => this.sendTutorMessage(event)
+        );
+        document.getElementById('tutor-read').addEventListener('click', () => {
+            this.readTutorContent();
+        });
+        document.getElementById('tutor-stop-read').addEventListener('click', () => {
+            this.stopTutorReading();
+        });
+        document.getElementById('tutor-dictate').addEventListener('click', () => {
+            this.startTutorDictation();
+        });
+        document.getElementById('tutor-stop-dictate')
+            .addEventListener('click', () => this.stopTutorDictation());
+        tutorDialog.addEventListener('close', () => {
+            this.stopTutorReading();
+            this.stopTutorDictation();
+            const trigger = this.tutorDialogTrigger;
+            this.tutorDialogTrigger = null;
+            if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+        });
     }
 
     async restoreSession() {
@@ -672,6 +710,9 @@ class LearningConstellationsApp {
         if (sessionChanged || session?.status === 'diagnostic_pending') {
             this.resetInitialReinforcementState();
             this.resetAssessmentState();
+        }
+        if (sessionChanged) {
+            this.uiStore.dispatch({ type: 'tutor/reset' });
         }
         if (session?.id) {
             localStorage.setItem(ACTIVE_SESSION_KEY, session.id);
@@ -3665,6 +3706,454 @@ class LearningConstellationsApp {
             completed: stage.status === 'completed',
             current: stage.status === 'available' || stage.status === 'in_progress'
         });
+    }
+
+    inferTutorNodeId() {
+        if (['diagnostic', 'reinforcement', 'assessment']
+            .includes(this.selectedDialogData?.id)) {
+            return this.selectedDialogData.id;
+        }
+        const status = this.currentSession?.status || '';
+        if (status.startsWith('diagnostic')) return 'diagnostic';
+        if (status.startsWith('reinforcement')) return 'reinforcement';
+        if (status.startsWith('assessment') ||
+            ['support_recommended', 'paused', 'completed'].includes(status)) {
+            return 'assessment';
+        }
+        return 'diagnostic';
+    }
+
+    captureTutorContext() {
+        const activeNodeId = this.inferTutorNodeId();
+        const nodeNames = {
+            diagnostic: 'Diagnostica',
+            reinforcement: 'Refuerza',
+            assessment: 'Demuestra'
+        };
+        let visibleRegion = null;
+        if (document.getElementById('node-dialog').open) {
+            visibleRegion = activeNodeId === 'diagnostic'
+                ? document.getElementById('diagnostic-workflow')
+                : document.getElementById('stage-placeholder');
+        }
+        const visibleContent = visibleRegion &&
+            !visibleRegion.classList.contains('hidden')
+            ? visibleRegion.innerText.replace(/\s+/g, ' ').trim().slice(0, 4000)
+            : '';
+
+        return {
+            activeNodeId,
+            activeNodeName: nodeNames[activeNodeId],
+            topic: this.currentSession?.topic || 'Tema aún no definido',
+            visibleContent
+        };
+    }
+
+    openTutor(trigger) {
+        const context = this.captureTutorContext();
+        const previousContext = this.uiStore.getState().tutor.context;
+        if (!context.visibleContent &&
+            previousContext?.activeNodeId === context.activeNodeId) {
+            context.visibleContent = previousContext.visibleContent || '';
+        }
+        this.tutorDialogTrigger = trigger?.id === 'dialog-tutor'
+            ? document.getElementById('btn-tutor')
+            : trigger;
+        this.uiStore.dispatch({
+            type: 'tutor/set-context',
+            context
+        });
+        const tutorState = this.uiStore.getState().tutor;
+        if (!tutorState.messages.length) {
+            this.addTutorMessage(
+                'assistant',
+                'Hola. Puedo ayudarte a comprender el tema y el contenido visible. Durante Demuestra sólo aclararé instrucciones o vocabulario general.'
+            );
+        }
+
+        const nodeDialog = document.getElementById('node-dialog');
+        if (nodeDialog.open) nodeDialog.close();
+        const tutorDialog = document.getElementById('tutor-dialog');
+        if (!tutorDialog.open) tutorDialog.showModal();
+        this.syncTutorUi(this.uiStore.getState().tutor, {
+            type: 'tutor/opened'
+        });
+        requestAnimationFrame(() => {
+            document.getElementById('tutor-input').focus();
+        });
+    }
+
+    syncTutorUi(tutorState, action) {
+        const context = tutorState.context;
+        const contextElement = document.getElementById('tutor-context');
+        if (contextElement) {
+            contextElement.textContent = context
+                ? `Tema: ${context.topic} · Etapa: ${context.activeNodeName}`
+                : 'No hay una sesión activa.';
+        }
+        if (action.type === 'tutor/add-message' ||
+            action.type === 'tutor/reset' ||
+            action.type === 'tutor/opened') {
+            this.renderTutorMessages(tutorState.messages);
+        }
+
+        const input = document.getElementById('tutor-input');
+        const send = document.getElementById('tutor-send');
+        const read = document.getElementById('tutor-read');
+        const stopRead = document.getElementById('tutor-stop-read');
+        const dictate = document.getElementById('tutor-dictate');
+        const stopDictate = document.getElementById('tutor-stop-dictate');
+        if (input) input.disabled = tutorState.pending;
+        if (send) send.disabled = tutorState.pending || !this.currentSession?.id;
+        if (read) read.disabled = tutorState.speaking;
+        if (stopRead) stopRead.disabled = !tutorState.speaking;
+        if (dictate) dictate.disabled = tutorState.listening;
+        if (stopDictate) stopDictate.disabled = !tutorState.listening;
+        const status = document.getElementById('tutor-live-status');
+        if (status) status.textContent = tutorState.status;
+    }
+
+    renderTutorMessages(messages) {
+        const container = document.getElementById('tutor-messages');
+        if (!container) return;
+        container.replaceChildren();
+        for (const message of messages) {
+            const item = document.createElement('div');
+            item.className = `tutor-message is-${message.role}`;
+            item.textContent = message.text;
+            container.appendChild(item);
+        }
+        container.scrollTop = container.scrollHeight;
+    }
+
+    addTutorMessage(role, text) {
+        this.uiStore.dispatch({
+            type: 'tutor/add-message',
+            message: {
+                id: this.createRequestId(),
+                role,
+                text: String(text || '').trim()
+            }
+        });
+    }
+
+    getTutorHistory() {
+        return this.uiStore.getState().tutor.messages
+            .filter(message => ['user', 'assistant'].includes(message.role))
+            .slice(-12)
+            .map(message => ({
+                role: message.role === 'assistant' ? 'model' : 'user',
+                text: message.text
+            }));
+    }
+
+    async sendTutorMessage(event) {
+        event.preventDefault();
+        const input = document.getElementById('tutor-input');
+        const message = input.value.trim();
+        const tutorState = this.uiStore.getState().tutor;
+        if (!message || tutorState.pending) return;
+        if (!this.currentSession?.id) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Define o recupera una sesión antes de consultar al Tutor.'
+            });
+            return;
+        }
+
+        const history = this.getTutorHistory();
+        this.addTutorMessage('user', message);
+        input.value = '';
+        this.uiStore.dispatch({ type: 'tutor/request-started' });
+        try {
+            const context = tutorState.context || this.captureTutorContext();
+            const result = await this.llm.askTutor(this.currentSession.id, {
+                message,
+                activeNodeId: context.activeNodeId,
+                visibleContent: context.visibleContent,
+                history
+            });
+            this.addTutorMessage('assistant', result.text);
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: result.mode === 'local'
+                    ? 'El servicio de IA no está disponible; se mostró orientación local.'
+                    : result.restricted
+                        ? 'Modo Demuestra: sólo aclaraciones generales.'
+                        : 'Respuesta del Tutor disponible.'
+            });
+        } catch (error) {
+            this.addTutorMessage(
+                'system',
+                `No se pudo consultar al Tutor: ${error.message}`
+            );
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'La solicitud del Tutor finalizó con un error.'
+            });
+        } finally {
+            this.uiStore.dispatch({ type: 'tutor/request-finished' });
+            input.focus();
+        }
+    }
+
+    getTutorReadableContent() {
+        const tutorState = this.uiStore.getState().tutor;
+        const visible = tutorState.context?.visibleContent?.trim();
+        if (visible) return visible;
+        return [...tutorState.messages].reverse().find(
+            message => message.role === 'assistant'
+        )?.text || '';
+    }
+
+    readTutorContent() {
+        const text = this.getTutorReadableContent();
+        if (!text) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'No hay contenido disponible para leer.'
+            });
+            return;
+        }
+        if (this.currentTtsProvider === 'elevenlabs') {
+            this.speakTutorWithRemoteProvider(text);
+            return;
+        }
+        this.speakTutorWithBrowser(text);
+    }
+
+    speakTutorWithBrowser(text, reason = '') {
+        if (!('speechSynthesis' in window)) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Este navegador no soporta lectura local.'
+            });
+            return;
+        }
+        const cleanText = String(text || '')
+            .replace(/[*_#>`]/g, '')
+            .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 1800);
+        if (!cleanText) return;
+
+        this.stopSpeech();
+        const profile = this.getVoiceProfileConfig();
+        const utterance = new SpeechSynthesisUtterance(cleanText);
+        utterance.lang = 'es-PE';
+        utterance.rate = profile.rate;
+        utterance.pitch = profile.pitch;
+        const voices = window.speechSynthesis.getVoices();
+        const spanishVoice = voices.find(voice =>
+            voice.lang.startsWith('es') &&
+            /google|microsoft|natural|neural|online|español|spanish|premium/i
+                .test(voice.name)
+        ) || voices.find(voice => voice.lang.startsWith('es'));
+        if (spanishVoice) {
+            utterance.voice = spanishVoice;
+            utterance.lang = spanishVoice.lang;
+        }
+        utterance.onstart = () => {
+            this.uiStore.dispatch({
+                type: 'tutor/set-speaking',
+                speaking: true
+            });
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: reason || 'Leyendo contenido con la voz del navegador.'
+            });
+        };
+        utterance.onend = () => {
+            this.uiStore.dispatch({
+                type: 'tutor/set-speaking',
+                speaking: false
+            });
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Lectura finalizada.'
+            });
+        };
+        utterance.onerror = event => {
+            this.uiStore.dispatch({
+                type: 'tutor/set-speaking',
+                speaking: false
+            });
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: `No se pudo leer el contenido: ${event.error || 'error del navegador'}.`
+            });
+        };
+        this.uiStore.dispatch({
+            type: 'tutor/set-speaking',
+            speaking: true
+        });
+        this.uiStore.dispatch({
+            type: 'tutor/set-status',
+            status: 'Preparando lectura con la voz del navegador.'
+        });
+        window.speechSynthesis.speak(utterance);
+    }
+
+    async speakTutorWithRemoteProvider(text) {
+        const cleanText = String(text || '')
+            .replace(/[*_#>`]/g, '')
+            .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 1800);
+        if (!cleanText) return;
+
+        this.stopSpeech();
+        const controller = new AbortController();
+        this.ttsAbortController = controller;
+        this.uiStore.dispatch({
+            type: 'tutor/set-status',
+            status: 'Preparando lectura mediante el backend.'
+        });
+        try {
+            const response = await fetch(`${API_BASE_URL}/tts`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    provider: 'elevenlabs',
+                    text: cleanText,
+                    voiceProfileCode: this.currentVoiceProfile
+                }),
+                signal: controller.signal
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.ok || !payload.audioUrl) {
+                throw new Error(payload.error || 'Proveedor remoto no disponible.');
+            }
+            const backendBaseUrl = API_BASE_URL.replace(/\/api\/?$/, '');
+            const audio = new Audio(
+                new URL(payload.audioUrl, `${backendBaseUrl}/`).href
+            );
+            this.currentAudio = audio;
+            audio.onplay = () => {
+                this.uiStore.dispatch({
+                    type: 'tutor/set-speaking',
+                    speaking: true
+                });
+                this.uiStore.dispatch({
+                    type: 'tutor/set-status',
+                    status: 'Leyendo contenido.'
+                });
+            };
+            audio.onended = () => {
+                this.currentAudio = null;
+                this.uiStore.dispatch({
+                    type: 'tutor/set-speaking',
+                    speaking: false
+                });
+                this.uiStore.dispatch({
+                    type: 'tutor/set-status',
+                    status: 'Lectura finalizada.'
+                });
+            };
+            await audio.play();
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                this.speakTutorWithBrowser(
+                    cleanText,
+                    'El proveedor remoto no está disponible. Usando lectura local.'
+                );
+            }
+        } finally {
+            if (this.ttsAbortController === controller) {
+                this.ttsAbortController = null;
+            }
+        }
+    }
+
+    stopTutorReading() {
+        const wasSpeaking = this.uiStore.getState().tutor.speaking ||
+            Boolean(this.currentAudio) || Boolean(this.ttsAbortController);
+        this.stopSpeech();
+        this.uiStore.dispatch({
+            type: 'tutor/set-speaking',
+            speaking: false
+        });
+        if (wasSpeaking) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Lectura detenida.'
+            });
+        }
+    }
+
+    startTutorDictation() {
+        if (this.uiStore.getState().tutor.listening) return;
+        const SpeechRecognition = window.SpeechRecognition ||
+            window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Este navegador no soporta dictado mediante Web Speech API.'
+            });
+            return;
+        }
+
+        const recognition = new SpeechRecognition();
+        this.speechRecognition = recognition;
+        recognition.lang = 'es-PE';
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+        recognition.onstart = () => {
+            this.uiStore.dispatch({
+                type: 'tutor/set-listening',
+                listening: true
+            });
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Dictado activo. Habla ahora.'
+            });
+        };
+        recognition.onresult = event => {
+            const transcript = event.results[0][0].transcript;
+            const input = document.getElementById('tutor-input');
+            input.value = transcript;
+            input.focus();
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Texto dictado. Revísalo antes de enviarlo.'
+            });
+        };
+        recognition.onerror = event => {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: `El dictado no pudo continuar: ${event.error}.`
+            });
+        };
+        recognition.onend = () => {
+            if (this.speechRecognition === recognition) {
+                this.speechRecognition = null;
+            }
+            this.uiStore.dispatch({
+                type: 'tutor/set-listening',
+                listening: false
+            });
+        };
+        recognition.start();
+    }
+
+    stopTutorDictation() {
+        const wasListening = this.uiStore.getState().tutor.listening;
+        if (this.speechRecognition) {
+            this.speechRecognition.stop();
+            this.speechRecognition = null;
+        }
+        this.uiStore.dispatch({
+            type: 'tutor/set-listening',
+            listening: false
+        });
+        if (wasListening) {
+            this.uiStore.dispatch({
+                type: 'tutor/set-status',
+                status: 'Dictado detenido.'
+            });
+        }
     }
 
     openChat(agentData) {

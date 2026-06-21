@@ -7,6 +7,10 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { db } from './db.js';
 import { generateWithGemini, isGeminiConfigured } from './services/gemini.js';
+import {
+    createTutorService,
+    TUTOR_NODE_IDS
+} from './services/tutor.js';
 import { createSessionRepository } from './repositories/sessions.js';
 import { createReinforcementRepository } from './repositories/reinforcement.js';
 import { createAssessmentRepository } from './repositories/assessment.js';
@@ -46,6 +50,7 @@ const assessmentService = createAssessmentService({
     assessmentRepository,
     reinforcementService
 });
+const tutorService = createTutorService({ sessionRepository });
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1272,6 +1277,108 @@ app.get('/api/voice-profiles', (req, res) => {
     `).all();
 
     res.json(profiles);
+});
+
+const TUTOR_LIMITS = Object.freeze({
+    message: 1200,
+    visibleContent: 4000,
+    historyItems: 12,
+    historyText: 2000,
+    historyTotal: 12000
+});
+
+function validateTutorRequest(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return { error: 'El cuerpo de la solicitud debe ser un objeto JSON.' };
+    }
+    const forbiddenFields = [
+        'systemPrompt',
+        'temperature',
+        'maxOutputTokens',
+        'provider',
+        'model'
+    ];
+    if (forbiddenFields.some(field => Object.hasOwn(body, field))) {
+        return {
+            error: 'El Tutor no acepta prompts ni parámetros técnicos desde el frontend.'
+        };
+    }
+
+    const message = cleanRequiredString(body.message, TUTOR_LIMITS.message);
+    if (!message) return { error: 'El mensaje es obligatorio.' };
+    if (!TUTOR_NODE_IDS.includes(body.activeNodeId)) {
+        return { error: 'El nodo activo no es válido.' };
+    }
+    const visibleContent = body.visibleContent === undefined
+        ? ''
+        : typeof body.visibleContent === 'string'
+            ? body.visibleContent.trim()
+            : null;
+    if (visibleContent === null ||
+        visibleContent.length > TUTOR_LIMITS.visibleContent) {
+        return { error: 'El contenido visible no es válido.' };
+    }
+
+    const rawHistory = body.history ?? [];
+    if (!Array.isArray(rawHistory) ||
+        rawHistory.length > TUTOR_LIMITS.historyItems) {
+        return { error: 'El historial del Tutor no es válido.' };
+    }
+    let historyTotal = 0;
+    const history = [];
+    for (const item of rawHistory) {
+        const role = item?.role;
+        const content = typeof item?.text === 'string'
+            ? item.text.trim()
+            : '';
+        if (!['user', 'model'].includes(role) || !content ||
+            content.length > TUTOR_LIMITS.historyText) {
+            return { error: 'Un mensaje del historial no es válido.' };
+        }
+        historyTotal += content.length;
+        history.push({ role, text: content });
+    }
+    if (historyTotal > TUTOR_LIMITS.historyTotal) {
+        return { error: 'El historial del Tutor excede el límite permitido.' };
+    }
+
+    return {
+        value: {
+            message,
+            activeNodeId: body.activeNodeId,
+            visibleContent,
+            history
+        }
+    };
+}
+
+app.post('/api/sessions/:sessionId/tutor', async (req, res) => {
+    const validation = validateTutorRequest(req.body);
+    if (validation.error) {
+        return res.status(400).json({ ok: false, error: validation.error });
+    }
+
+    try {
+        const result = await tutorService.reply(
+            req.params.sessionId,
+            validation.value
+        );
+        if (!result) {
+            return res.status(404).json({
+                ok: false,
+                error: 'Sesión no encontrada.'
+            });
+        }
+        return res.json({ ok: true, ...result });
+    } catch (error) {
+        console.error('Fallo controlado en Tutor IA.', {
+            reason: error.message
+        });
+        return res.status(500).json({
+            ok: false,
+            error: 'No se pudo obtener una respuesta del Tutor IA.'
+        });
+    }
 });
 
 const AI_LIMITS = {

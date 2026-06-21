@@ -24,6 +24,10 @@
             <button id="btn-reset" class="control-btn" type="button">Centrar constelación</button>
             <button id="btn-route-reset" class="control-btn danger" type="button">Reiniciar esta ruta</button>
             <button id="btn-new-topic" class="control-btn" type="button">Estudiar otro tema</button>
+            <button id="btn-tutor" class="control-btn tutor-global" type="button"
+                aria-haspopup="dialog" aria-controls="tutor-dialog">
+                Tutor IA
+            </button>
         </nav>
     </header>
 
@@ -58,6 +62,10 @@
             <header class="node-dialog-header">
                 <span class="node-dialog-icon" aria-hidden="true"></span>
                 <h2 id="dialog-node-title"></h2>
+                <button id="dialog-tutor" class="dialog-tutor" type="button"
+                    aria-haspopup="dialog" aria-controls="tutor-dialog">
+                    Tutor IA
+                </button>
             </header>
             <p id="dialog-node-description"></p>
             <p id="dialog-node-state" class="node-dialog-state" role="status"></p>
@@ -178,6 +186,41 @@
             <section id="stage-placeholder" class="stage-placeholder hidden"></section>
 
             <button id="dialog-close" class="node-dialog-close" type="button">Cerrar</button>
+        </div>
+    </dialog>
+
+    <dialog id="tutor-dialog" class="tutor-dialog"
+        aria-labelledby="tutor-title" aria-describedby="tutor-context tutor-live-status">
+        <div class="tutor-dialog-content">
+            <header class="tutor-header">
+                <div>
+                    <p class="tutor-eyebrow">Herramienta transversal</p>
+                    <h2 id="tutor-title">Tutor IA</h2>
+                </div>
+                <button id="tutor-close" class="tutor-close" type="button"
+                    aria-label="Cerrar Tutor IA">×</button>
+            </header>
+
+            <p id="tutor-context" class="tutor-context"></p>
+            <div id="tutor-messages" class="tutor-messages" role="log"
+                aria-live="polite" aria-relevant="additions text"
+                aria-label="Historial de la conversación actual"></div>
+
+            <div class="tutor-voice-controls" aria-label="Controles de voz">
+                <button id="tutor-read" type="button">Leer contenido</button>
+                <button id="tutor-stop-read" type="button" disabled>Detener lectura</button>
+                <button id="tutor-dictate" type="button">Dictar</button>
+                <button id="tutor-stop-dictate" type="button" disabled>Detener dictado</button>
+            </div>
+            <p id="tutor-live-status" class="tutor-live-status"
+                aria-live="polite" aria-atomic="true"></p>
+
+            <form id="tutor-form" class="tutor-form">
+                <label for="tutor-input">Escribe tu pregunta</label>
+                <textarea id="tutor-input" name="message" rows="3"
+                    maxlength="1200" required></textarea>
+                <button id="tutor-send" type="submit">Enviar al Tutor</button>
+            </form>
         </div>
     </dialog>
 
