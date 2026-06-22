@@ -422,7 +422,7 @@ Colores:
 | 7B   | Flashcards y práctica guiada                    | Completada  |
 | 8A   | Demuestra y evaluación backend                  | Completada  |
 | 8B   | Resultados, Refuerzo Delta y límite de intentos | Completada  |
-| 9    | Tutor contextual y controles de voz             | Pendiente   |
+| 9    | Tutor contextual y controles de voz             | Completada  |
 | 10   | Integración, accesibilidad y evaluación final   | Pendiente   |
 
 Los estados permitidos son:

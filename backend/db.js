@@ -3,6 +3,10 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+    up as repairAssessmentFailureStreak
+} from './migrations/004_repair_assessment_failure_streak.js';
+
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,37 +44,70 @@ const migrations = [
             '003_post_assessment.sql'
         ),
         requiresForeignKeysOff: true
+    },
+    {
+        version: 4,
+        up: repairAssessmentFailureStreak
     }
+
 ];
 
 function runMigrations(database) {
-    let currentVersion = database.pragma('user_version', { simple: true });
+    let currentVersion = database.pragma('user_version', {
+        simple: true
+    });
 
     for (const migration of migrations) {
-        if (migration.version <= currentVersion) continue;
+        if (migration.version <= currentVersion) {
+            continue;
+        }
 
-        const sql = fs.readFileSync(migration.path, 'utf8');
-        if (migration.requiresForeignKeysOff) {
+        const requiresForeignKeysOff =
+            migration.requiresForeignKeysOff === true;
+
+        if (requiresForeignKeysOff) {
             database.pragma('foreign_keys = OFF');
             database.pragma('legacy_alter_table = ON');
         }
 
         try {
-            database.transaction(() => {
-                database.exec(sql);
-                database.pragma(`user_version = ${migration.version}`);
-            })();
+            const applyMigration = database.transaction(() => {
+                if (migration.path) {
+                    const sql = fs.readFileSync(
+                        migration.path,
+                        'utf8'
+                    );
+
+                    database.exec(sql);
+                } else if (typeof migration.up === 'function') {
+                    migration.up(database);
+                } else {
+                    throw new Error(
+                        `La migración ${migration.version} no tiene ` +
+                        'un archivo SQL ni una función up.'
+                    );
+                }
+
+                database.pragma(
+                    `user_version = ${migration.version}`
+                );
+            });
+
+            applyMigration.immediate();
         } finally {
-            if (migration.requiresForeignKeysOff) {
+            if (requiresForeignKeysOff) {
                 database.pragma('legacy_alter_table = OFF');
                 database.pragma('foreign_keys = ON');
             }
         }
 
-        const foreignKeyProblems = database.pragma('foreign_key_check');
-        if (foreignKeyProblems.length) {
+        const foreignKeyProblems =
+            database.pragma('foreign_key_check');
+
+        if (foreignKeyProblems.length > 0) {
             throw new Error(
-                `La migración ${migration.version} dejó referencias inválidas.`
+                `La migración ${migration.version} dejó ` +
+                'referencias de claves foráneas inválidas.'
             );
         }
 

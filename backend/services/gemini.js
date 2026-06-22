@@ -1,7 +1,7 @@
 const GEMINI_API_ROOT =
     'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
-const REQUEST_TIMEOUT_MS = 20000;
+const REQUEST_TIMEOUT_MS = 45000;
 
 function createLocalFallback(message) {
     const normalized = message.toLowerCase();
@@ -30,10 +30,10 @@ export function isGeminiConfigured() {
 
 export async function generateWithGemini({
     message,
-    systemPrompt,
-    history,
-    temperature,
-    maxOutputTokens,
+    systemPrompt = '',
+    history= [],
+    temperature= 0.2,
+    maxOutputTokens= 2048,
     responseMimeType
 }) {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -85,8 +85,13 @@ export async function generateWithGemini({
         );
 
         if (!response.ok) {
-            console.warn('Gemini no disponible; se usará fallback local.', {
-                status: response.status
+            const providerErrorBody = await response
+                .text()
+                .catch(() => '');
+
+            console.warn('Gemini rechazó la solicitud.', {
+                status: response.status,
+                body: providerErrorBody.slice(0, 500)
             });
 
             return {
@@ -114,7 +119,8 @@ export async function generateWithGemini({
         };
     } catch (error) {
         console.warn('Gemini no disponible; se usará fallback local.', {
-            reason: error.name === 'AbortError' ? 'timeout' : 'request_failed'
+            reason: error.name === 'AbortError' ? 'timeout' : 'request_failed',
+            message: error.message
         });
 
         return {

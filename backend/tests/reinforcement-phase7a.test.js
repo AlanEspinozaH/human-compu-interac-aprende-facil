@@ -97,12 +97,12 @@ test('Fase 7A: migración, persistencia e idempotencia', async t => {
         path.join(os.tmpdir(), 'aprende-facil-reinforcement-')
     );
 
-    await t.test('migra user_version 1 a 3 y conserva datos', () => {
+    await t.test('migra user_version 1 a 4 y conserva datos', () => {
         const databasePath = path.join(temporaryDirectory, 'migration.sqlite');
         createVersionOneDatabase(databasePath);
 
         let database = createDatabase(databasePath);
-        assert.equal(database.pragma('user_version', { simple: true }), 3);
+        assert.equal(database.pragma('user_version', { simple: true }), 4);
         assert.equal(
             database.prepare(`
                 SELECT name FROM students WHERE id = 'migration-student'
@@ -121,7 +121,23 @@ test('Fase 7A: migración, persistencia e idempotencia', async t => {
         database.close();
 
         database = createDatabase(databasePath);
-        assert.equal(database.pragma('user_version', { simple: true }), 3);
+
+        assert.equal(
+            database.pragma('user_version', { simple: true }),
+            4
+        );
+
+        const assessmentAttemptColumns = database.pragma(
+            "table_info('assessment_attempts')"
+        );
+
+        assert.ok(
+            assessmentAttemptColumns.some(
+                column => column.name === 'failure_streak'
+            ),
+            'La migración debe crear assessment_attempts.failure_streak'
+        );
+
         assert.equal(
             database.prepare(`
                 SELECT COUNT(*) AS count
@@ -130,7 +146,8 @@ test('Fase 7A: migración, persistencia e idempotencia', async t => {
             `).get().count,
             2
         );
-        database.close();
+
+database.close();
     });
 
     await t.test('crea un único ciclo inicial y reutiliza el persistido', async () => {

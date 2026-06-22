@@ -220,17 +220,21 @@ class LearningConstellationsApp {
         this.deltaReinforcement = null;
         this.deltaReinforcementLoaded = false;
         this.deltaReinforcementError = '';
+        this.openDeltaTheoryIds = new Set();
         this.uiStore = createStore();
+
         this.uiStore.subscribe((state, action) => {
             if (action.type.startsWith('reinforcement/')) {
                 this.refreshReinforcementActivitiesRegion();
                 this.syncReinforcementRequirementControls();
+                this.syncDeltaReinforcementControls();
             }
             if (action.type === 'assessment/select-option') {
                 this.syncAssessmentSubmitControl();
             } else if (action.type.startsWith('assessment/')) {
                 this.refreshAssessmentRegion();
             }
+
             if (action.type.startsWith('tutor/')) {
                 this.syncTutorUi(state.tutor, action);
             }
@@ -603,15 +607,32 @@ class LearningConstellationsApp {
                     });
                 }
             });
+
         document.getElementById('stage-placeholder')
             .addEventListener('toggle', event => {
-                if (event.target.matches('[data-reinforcement-theory]') &&
-                    event.target.open) {
+                if (
+                    event.target.matches('[data-reinforcement-theory]') &&
+                    event.target.open
+                ) {
                     this.markReinforcementRequirement('theory_opened');
                 }
-                if (event.target.matches('[data-delta-theory]') &&
-                    event.target.open) {
-                    this.markDeltaRequirement('theory_opened');
+
+                if (event.target.matches('[data-delta-theory]')) {
+                    const subtopicId = event.target.dataset.deltaTheory;
+
+                    if (event.target.open) {
+                        this.openDeltaTheoryIds.add(subtopicId);
+
+                        if (
+                            !this.deltaReinforcement
+                                ?.requirements
+                                ?.theoryOpened
+                        ) {
+                            this.markDeltaRequirement('theory_opened');
+                        }
+                    } else {
+                        this.openDeltaTheoryIds.delete(subtopicId);
+                    }
                 }
             }, true);
 
@@ -704,19 +725,42 @@ class LearningConstellationsApp {
         }
     }
 
+
     setCurrentSession(session) {
-        const sessionChanged = this.currentSession?.id !== session?.id;
+        const previousSessionId = this.currentSession?.id || null;
+        const previousStatus = this.currentSession?.status || null;
+
+        const sessionChanged = previousSessionId !== session?.id;
+
+        const enteredAssessmentAvailable =
+            !sessionChanged &&
+            previousStatus !== 'assessment_available' &&
+            session?.status === 'assessment_available';
+
         this.currentSession = session;
+
         if (sessionChanged || session?.status === 'diagnostic_pending') {
             this.resetInitialReinforcementState();
             this.resetAssessmentState();
+        } else if (enteredAssessmentAvailable) {
+            /*
+            * La misma sesión terminó Refuerza o Refuerzo Delta.
+            * Se descarta únicamente el intento mostrado en memoria para que
+            * Demuestra solicite al backend un nuevo intento.
+            *
+            * El intento anterior continúa preservado en SQLite.
+            */
+            this.resetAssessmentState();
         }
+
         if (sessionChanged) {
             this.uiStore.dispatch({ type: 'tutor/reset' });
         }
+
         if (session?.id) {
             localStorage.setItem(ACTIVE_SESSION_KEY, session.id);
         }
+
         this.applySessionState();
 
         if (this.selectedNode?.userData?.id === 'diagnostic') {
@@ -724,11 +768,14 @@ class LearningConstellationsApp {
         }
     }
 
+
+
     resetInitialReinforcementState() {
         this.initialReinforcement = null;
         this.deltaReinforcement = null;
         this.deltaReinforcementLoaded = false;
         this.deltaReinforcementError = '';
+        this.openDeltaTheoryIds.clear();
         this.initialReinforcementLoaded = false;
         this.reinforcementBusy = false;
         this.reinforcementError = '';
@@ -1442,6 +1489,86 @@ class LearningConstellationsApp {
         });
     }
 
+    syncDeltaReinforcementControls() {
+        if (this.selectedDialogData?.id !== 'reinforcement') {
+            return;
+        }
+
+        const root = document.querySelector(
+            '#stage-placeholder .reinforcement-delta'
+        );
+
+        if (!root) {
+            return;
+        }
+
+        const pending = Boolean(
+            this.uiStore.getState().reinforcement.pendingAction
+        );
+
+        const retryButton = root.querySelector(
+            '[data-reinforcement-action="generate-delta"]'
+        );
+
+        if (retryButton) {
+            retryButton.disabled = pending;
+        }
+
+        const exampleButton = root.querySelector(
+            '[data-reinforcement-action="delta-example-reviewed"]'
+        );
+
+        if (exampleButton) {
+            exampleButton.disabled =
+                pending ||
+                Boolean(
+                    this.deltaReinforcement
+                        ?.requirements
+                        ?.exampleReviewed
+                );
+        }
+
+        root.querySelectorAll(
+            '[data-reinforcement-action="review-delta-card"]'
+        ).forEach(button => {
+            const card = this.deltaReinforcement
+                ?.activities
+                ?.flashcards
+                ?.find(item =>
+                    item.id === button.dataset.flashcardId
+                );
+
+            button.disabled = pending || Boolean(card?.reviewed);
+        });
+
+        root.querySelectorAll('[data-delta-exercise-id]')
+            .forEach(form => {
+                const exercise = this.deltaReinforcement
+                    ?.activities
+                    ?.exercises
+                    ?.find(item =>
+                        item.id === form.dataset.deltaExerciseId
+                    );
+
+                const fieldset = form.querySelector('fieldset');
+
+                if (fieldset) {
+                    fieldset.disabled =
+                        pending || Boolean(exercise?.completed);
+                }
+            });
+
+        const assessmentButton = root.querySelector(
+            '[data-reinforcement-action="open-assessment"]'
+        );
+
+        if (assessmentButton) {
+            assessmentButton.disabled = pending;
+        }
+    }
+
+
+
     async loadInitialReinforcement() {
         if (this.reinforcementBusy || this.initialReinforcementLoaded ||
             !this.currentSession?.id) return;
@@ -1512,10 +1639,24 @@ class LearningConstellationsApp {
         } else if (action === 'delta-example-reviewed') {
             this.markDeltaRequirement('example_reviewed');
         } else if (action === 'review-delta-card') {
-            this.reviewDeltaFlashcard(element.dataset.flashcardId);
+            this.reviewDeltaFlashcard(element.dataset.flashcardId);   
         } else if (action === 'open-assessment') {
+            /*
+            * Protección adicional: si todavía quedó en memoria el resultado del
+            * intento anterior, se limpia antes de abrir Demuestra.
+            */
+            if (
+                this.currentSession?.status === 'assessment_available' &&
+                this.assessment?.completed
+            ) {
+                this.resetAssessmentState();
+            }
+
             const node = this.constellation.findNodeById('assessment');
-            if (node) this.selectNode(node, element);
+
+            if (node) {
+                this.selectNode(node, element);
+            }
         }
     }
 
@@ -1727,6 +1868,9 @@ class LearningConstellationsApp {
             const theory = document.createElement('details');
             theory.className = 'reinforcement-content-section reinforcement-theory';
             theory.dataset.deltaTheory = item.subtopicId;
+            theory.open = this.openDeltaTheoryIds.has(
+                item.subtopicId
+            );
             const summary = document.createElement('summary');
             summary.textContent = 'Abrir explicación de la confusión';
             const explanation = document.createElement('p');
@@ -1893,11 +2037,29 @@ class LearningConstellationsApp {
     }
 
     applyDeltaResult(result) {
-        this.deltaReinforcement = result.delta;
+        this.setDeltaReinforcement(result.delta);
         this.deltaReinforcementLoaded = true;
         this.deltaReinforcementError = '';
         if (result.session) this.setCurrentSession(result.session);
         this.refreshDeltaReinforcementRegion();
+    }
+
+    setDeltaReinforcement(delta) {
+        const previousAttemptId =
+            this.deltaReinforcement?.sourceAttemptId || null;
+
+        const nextAttemptId =
+            delta?.sourceAttemptId || null;
+
+        if (
+            previousAttemptId &&
+            nextAttemptId &&
+            previousAttemptId !== nextAttemptId
+        ) {
+            this.openDeltaTheoryIds.clear();
+        }
+
+        this.deltaReinforcement = delta || null;
     }
 
     async loadDeltaReinforcement(attemptId) {
@@ -2148,7 +2310,39 @@ class LearningConstellationsApp {
         resultSection.appendChild(announcement);
 
         if (result.passed) {
-            this.appendAssessmentStrengths(resultSection, result.strengths);
+            const completion = document.createElement('section');
+            completion.className = 'assessment-completion';
+            completion.setAttribute('role', 'status');
+            completion.setAttribute('aria-live', 'polite');
+
+            const completionTitle = document.createElement('h5');
+            completionTitle.textContent = result.score === 100
+                ? '¡Excelente trabajo! Completaste la ruta con puntuación perfecta.'
+                : '¡Felicitaciones! Completaste tu ruta de aprendizaje.';
+
+            const completionText = document.createElement('p');
+            completionText.textContent = result.score === 100
+                ? 'Demostraste dominio en las cinco preguntas de esta evaluación.'
+                : 'Alcanzaste el nivel requerido de dominio y superaste Demuestra.';
+
+            const newTopicButton = document.createElement('button');
+            newTopicButton.type = 'button';
+            newTopicButton.className = 'assessment-primary';
+            newTopicButton.dataset.assessmentAction = 'new-topic';
+            newTopicButton.textContent = 'Estudiar otro tema';
+
+            completion.append(
+                completionTitle,
+                completionText,
+                newTopicButton
+            );
+
+            resultSection.appendChild(completion);
+
+            this.appendAssessmentStrengths(
+                resultSection,
+                result.strengths
+            );
         } else {
             this.appendAssessmentAffectedConcepts(
                 resultSection,
@@ -2417,11 +2611,15 @@ class LearningConstellationsApp {
         this.assessmentLoaded = true;
         this.assessmentError = '';
         if (Object.hasOwn(result, 'delta')) {
-            this.deltaReinforcement = result.delta || null;
+            this.setDeltaReinforcement(result.delta);
             this.deltaReinforcementLoaded = true;
+            this.deltaReinforcementError = '';
         }
+
         if (result.deltaGenerationError) {
-            this.deltaReinforcementError = result.deltaGenerationError.message;
+            this.deltaReinforcement = null;
+            this.deltaReinforcementError =
+                result.deltaGenerationError.message;
             this.deltaReinforcementLoaded = true;
         }
         if (result.session) this.setCurrentSession(result.session);
@@ -3899,11 +4097,19 @@ class LearningConstellationsApp {
 
     getTutorReadableContent() {
         const tutorState = this.uiStore.getState().tutor;
-        const visible = tutorState.context?.visibleContent?.trim();
-        if (visible) return visible;
-        return [...tutorState.messages].reverse().find(
-            message => message.role === 'assistant'
-        )?.text || '';
+        const lastAssistantMessage = [...tutorState.messages]
+            .reverse()
+            .find(message =>
+                message.role === 'assistant' &&
+                typeof message.text === 'string' &&
+                message.text.trim()
+            );
+
+        if (lastAssistantMessage) {
+            return lastAssistantMessage.text.trim();
+        }
+
+        return tutorState.context?.visibleContent?.trim() || '';
     }
 
     readTutorContent() {
