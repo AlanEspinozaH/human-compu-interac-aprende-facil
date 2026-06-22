@@ -1,471 +1,385 @@
-# Aprende Fácil - Constelación 3D de Aprendizaje
-### CC451 - Interacción Humano Computadora | Laboratorio 06
+# Aprende Fácil — Constelación 3D de Aprendizaje
 
-Aplicación web interactiva que adapta el proyecto **Aprende Fácil** a una interfaz gráfica no convencional: una constelación 3D de conceptos de aprendizaje. Cada nodo representa un concepto, módulo o necesidad de accesibilidad del sistema. Las conexiones representan relaciones de prerrequisito, dependencia o refuerzo pedagógico.
+**CC451 — Interacción Humano-Computador**
 
-## Objetivo
+Aprende Fácil es una aplicación educativa experimental que organiza una ruta de aprendizaje adaptativa mediante una constelación tridimensional.
 
-Explorar una variante de interfaz inteligente para Aprende Fácil donde el estudiante pueda navegar conceptos, brechas de conocimiento, actividades de repaso y agentes LLM mediante una visualización 3D interactiva.
-
-## Funcionalidades
-
-- Visualización 3D de la ruta de aprendizaje con **Three.js**.
-- Vista lineal para el flujo principal de estudio.
-- Vista espiral para exploración alternativa.
-- Nodos con etiquetas, halo, animación y estados visuales.
-- Leyenda dinámica basada en los nombres reales de los nodos.
-- Panel de progreso del estudiante.
-- Marcado de nodos completados.
-- Mini quizzes locales por nodo.
-- Puntaje, insignias y progreso porcentual.
-- Filtro por categoría y búsqueda de nodos.
-- Chat con agentes educativos mediante Gemini API.
-- Modo local simulado si no se configura API key.
-- Lectura en voz alta y dictado usando Web Speech API del navegador.
-- Backend local con **Node.js + Express + SQLite** para guardar progreso.
-
-## Arquitectura del proyecto
+El flujo principal está compuesto por tres etapas:
 
 ```text
-Frontend
-index.html + css/styles.css + js/main.js + js/data.js + js/llm-client.js
-        ↓ fetch()
-Backend local
-backend/server.js + backend/db.js
-        ↓
+Diagnostica → Refuerza → Demuestra
+```
+
+La aplicación combina una interfaz construida con Three.js, un backend Express, persistencia SQLite, generación de contenido mediante Gemini y funciones opcionales de interacción por voz.
+
+> El proyecto es un prototipo académico en desarrollo. No sustituye una evaluación psicométrica ni la orientación de un docente.
+
+---
+
+## Flujo de aprendizaje
+
+### Diagnostica
+
+* Recibe un tema escrito o contenido derivado de un PDF.
+* Permite confirmar entre dos y cuatro subtemas.
+* Genera cuatro preguntas diagnósticas.
+* Estima fortalezas y conceptos que requieren refuerzo.
+* Conserva las respuestas y el perfil inicial en SQLite.
+
+### Refuerza
+
+* Genera contenido adaptado para las debilidades detectadas.
+* Presenta objetivos, teoría breve, ejemplos y errores frecuentes.
+* Incluye entre cinco y ocho flashcards.
+* Incluye dos ejercicios guiados.
+* Conserva el progreso y permite continuar después de recargar.
+
+### Demuestra
+
+* Genera cinco preguntas de evaluación.
+* Corrige las respuestas exclusivamente en el backend.
+* Aprueba la ruta con cuatro o cinco respuestas correctas.
+* Crea nuevos intentos sin borrar los anteriores.
+* Genera una Tutoría de errores después de un intento fallido.
+* Recomienda apoyo adicional después de tres fallos consecutivos.
+
+```text
+4 de 5 respuestas = 80 % → ruta aprobada
+5 de 5 respuestas = 100 % → ruta aprobada con puntuación perfecta
+```
+
+---
+
+## Capturas de la aplicación
+
+### Diagnostica
+
+<p align="center">
+  <img
+    src="imagenes/diagnostica.png"
+    alt="Etapa Diagnostica de Aprende Fácil"
+    width="72%"
+  >
+</p>
+
+### Refuerza
+
+<p align="center">
+  <img
+    src="imagenes/refuerza1.png"
+    alt="Contenido adaptado de la etapa Refuerza"
+    width="48%"
+  >
+  <img
+    src="imagenes/refuerza2.png"
+    alt="Flashcards y práctica guiada de la etapa Refuerza"
+    width="48%"
+  >
+</p>
+
+### Demuestra
+
+<p align="center">
+  <img
+    src="imagenes/demuestra.png"
+    alt="Evaluación de la etapa Demuestra"
+    width="72%"
+  >
+</p>
+
+### Tutor IA
+
+<p align="center">
+  <img
+    src="imagenes/tutor-IA.png"
+    alt="Tutor IA contextual de Aprende Fácil"
+    width="72%"
+  >
+</p>
+
+---
+
+## Funcionalidades principales
+
+* Constelación 3D desarrollada con Three.js.
+* Navegación mediante mouse y alternativa DOM para teclado.
+* Flujo Diagnostica–Refuerza–Demuestra.
+* Sesiones de aprendizaje persistentes.
+* Carga y análisis derivado de archivos PDF.
+* Fortalezas y debilidades por subtema.
+* Refuerzo inicial persistente.
+* Flashcards adaptativas.
+* Ejercicios guiados con pista y segundo intento.
+* Evaluaciones de cinco preguntas.
+* Intentos múltiples.
+* Tutoría de errores o Refuerzo Delta.
+* Apoyo recomendado después de fallos consecutivos.
+* Tutor IA contextual.
+* Lectura mediante Web Speech API.
+* Dictado según compatibilidad del navegador.
+* ElevenLabs como proveedor TTS opcional.
+* Migraciones SQLite versionadas.
+* Pruebas automatizadas del backend.
+
+---
+
+## Arquitectura resumida
+
+```text
+Navegador
+├── HTML, CSS y JavaScript modular
+├── Three.js
+├── PDF.js
+├── Web Speech API
+├── Store de estado efímero
+└── Cliente HTTP
+        │
+        │ HTTP / JSON
+        ▼
+Backend Express
+├── Servicios de Diagnostica
+├── Servicios de Refuerza
+├── Servicios de Demuestra
+├── Tutor contextual
+├── Gemini
+├── TTS opcional
+└── Repositorios
+        │
+        ▼
 SQLite
-backend/aprende_facil.sqlite
 ```
 
-El frontend se ejecuta con un servidor HTTP local. El backend se ejecuta aparte en el puerto `3001` y expone endpoints bajo `/api`.
+El frontend no se conecta directamente con Gemini ni con SQLite.
 
-## Requisitos generales
+Las claves privadas y la corrección de evaluaciones permanecen en el backend.
 
-Antes de ejecutar el proyecto, se necesita:
+---
 
-- Git.
-- Node.js 18 o superior.
-- npm.
-- Python 3.
-- Navegador moderno: Chrome, Edge o Firefox.
+## Tecnologías
 
-Para las funciones de voz, se recomienda Chrome o Edge porque el soporte de reconocimiento de voz puede variar según navegador y sistema operativo.
+### Frontend
 
-## Dependencias del backend
+* HTML5.
+* CSS3.
+* JavaScript con módulos ES.
+* Three.js.
+* PDF.js.
+* Web Speech API.
 
-El backend usa las siguientes dependencias de npm:
+### Backend
 
-```text
-express
-cors
-better-sqlite3
-dotenv
-```
+* Node.js 24.
+* Express 5.
+* SQLite.
+* `better-sqlite3`.
+* Gemini API.
+* `dotenv`.
+* `cors`.
 
-Normalmente se instalan con:
+### Persistencia y pruebas
+
+* Migraciones mediante `PRAGMA user_version`.
+* Pruebas con `node:test`.
+* Bases temporales para pruebas aisladas.
+* Validación de claves foráneas.
+
+---
+
+## Requisitos rápidos
+
+* Git.
+* Node.js 24.x.
+* npm.
+* Python 3.
+* Chrome o Edge recomendados.
+* Clave de Gemini para generar contenido de temas arbitrarios.
+
+El repositorio incluye `.nvmrc` con la versión principal recomendada de Node.
+
+---
+
+## Inicio rápido
+
+### 1. Clonar el repositorio
 
 ```bash
-cd backend
-npm install
-```
-
-Si el archivo `package.json` todavía no contiene las dependencias, instalarlas con:
-
-```bash
-npm install express cors better-sqlite3 dotenv
-```
-
-Después de instalar, `package.json` debe incluir una sección parecida a:
-
-```json
-{
-  "type": "module",
-  "scripts": {
-    "dev": "node server.js"
-  },
-  "dependencies": {
-    "better-sqlite3": "...",
-    "cors": "...",
-    "dotenv": "...",
-    "express": "..."
-  }
-}
-```
-
-## Categorías usadas
-
-| Categoría | Significado |
-|---|---|
-| Conceptos | Fundamentos, usabilidad, carga cognitiva, extracción de conceptos |
-| Interfaces | Voz, agente LLM contextual, mapa de conocimiento 3D |
-| Evaluación | Flashcards, cuestionarios, dashboard de brechas |
-| Accesibilidad | TTS, modo simple, accesibilidad general |
-| Gamificación | Puntos, rachas e insignias |
-
-## Agentes LLM incluidos
-
-La aplicación conserva el patrón de `prompt_personaje` del laboratorio, pero lo adapta a agentes educativos:
-
-- Tutor Conceptual
-- Evaluador de Usabilidad
-- Asistente de Accesibilidad
-- Agente de Voz
-- Tutor LLM Contextual
-- Extractor de Conceptos
-- Generador de Flashcards
-- Evaluador de Brechas
-- Coach de Repaso
-- Diseñador de Gamificación
-
-Cada prompt incluye reglas de comportamiento, límites de alcance y estilo de comunicación.
-
-## Ejecutar en Ubuntu / Linux
-
-### 1. Instalar paquetes del sistema
-
-```bash
-sudo apt update
-sudo apt install -y git nodejs npm python3 build-essential
-```
-
-Verificar instalación:
-
-```bash
-node -v
-npm -v
-python3 --version
-```
-
-### 2. Descargar o actualizar el proyecto
-
-Si se clona por primera vez:
-
-```bash
-git clone URL_DEL_REPOSITORIO
+git clone https://github.com/AlanEspinozaH/IHC-Labo6-AprendeFacil.git
 cd IHC-Labo6-AprendeFacil
 ```
 
-Si ya existe el proyecto localmente:
+### 2. Instalar dependencias
 
 ```bash
-cd ~/Descargas/IHC-Labo6-AprendeFacil
-git pull
+npm --prefix backend ci
 ```
 
-### 3. Ejecutar el backend SQLite
+### 3. Crear la configuración privada
 
-Abrir una terminal y ejecutar:
+Ubuntu:
 
 ```bash
-cd ~/Descargas/IHC-Labo6-AprendeFacil/backend
-npm install
-npm run dev
+cp backend/.env.example backend/.env
 ```
 
-Debe aparecer un mensaje similar a:
+Windows PowerShell:
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+
+Variables principales:
+
+```dotenv
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-flash-lite
+APRENDE_FACIL_DB_PATH=
+```
+
+`backend/.env` no debe añadirse a Git.
+
+### 4. Iniciar el backend
+
+Desde la raíz:
+
+```bash
+npm --prefix backend run dev
+```
+
+Salida esperada:
 
 ```text
 Backend Aprende Fácil activo en http://localhost:3001
 ```
 
-No cerrar esta terminal mientras se usa la aplicación.
+### 5. Iniciar el frontend
 
-### 4. Probar el backend
-
-En otra terminal:
+Ubuntu:
 
 ```bash
-curl http://localhost:3001/api/progress/demo-student
+python3 -m http.server 5500 --bind 127.0.0.1
 ```
 
-Respuesta esperada:
+Windows:
+
+```powershell
+py -m http.server 5500 --bind 127.0.0.1
+```
+
+Abrir:
+
+```text
+http://127.0.0.1:5500
+```
+
+El proyecto no tiene un `package.json` en la raíz. Por ello, el comando correcto para iniciar Node desde la raíz es:
+
+```bash
+npm --prefix backend run dev
+```
+
+---
+
+## Comprobar el backend
+
+```bash
+curl -i http://localhost:3001/api/ai/status
+```
+
+Con Gemini configurado:
 
 ```json
-{
-  "learningGoal": "",
-  "priorKnowledge": "",
-  "diagnosticNote": "",
-  "diagnosticLevel": "pendiente",
-  "sharedCount": 0,
-  "completed": {},
-  "quizScores": {},
-  "quizHistory": [],
-  "strengths": [],
-  "weaknesses": []
-}
+{"ok":true,"configured":true}
 ```
 
-### 5. Ejecutar el frontend
+El valor `configured: true` sólo confirma que existe una clave. No garantiza cuota, permisos, disponibilidad del modelo ni que una respuesta generada cumpla el contrato esperado.
 
-En otra terminal:
+---
+
+## Ejecutar pruebas
+
+Desde la raíz:
 
 ```bash
-cd ~/Descargas/IHC-Labo6-AprendeFacil
-python3 -m http.server 5500
+node --test backend/tests/*.test.js
 ```
 
-Abrir en el navegador:
-
-```text
-http://localhost:5500
-```
-
-Usar `http`, no `https`.
-
-## Ejecutar en Windows 11
-
-### 1. Instalar programas necesarios
-
-Instalar:
-
-1. **Git for Windows**.
-2. **Node.js LTS**. Incluye npm.
-3. **Python 3** desde python.org o Microsoft Store.
-4. **Visual Studio Code** opcional.
-5. **Chrome o Edge** recomendado para las funciones de voz.
-
-Durante la instalación de Python, activar la opción:
-
-```text
-Add python.exe to PATH
-```
-
-Verificar en PowerShell:
-
-```powershell
-node -v
-npm -v
-py --version
-git --version
-```
-
-Si `py --version` no funciona, probar:
-
-```powershell
-python --version
-```
-
-### 2. Descargar o actualizar el proyecto
-
-Primera vez:
-
-```powershell
-git clone URL_DEL_REPOSITORIO
-cd IHC-Labo6-AprendeFacil
-```
-
-Si ya existe el proyecto:
-
-```powershell
-cd ruta\del\proyecto\IHC-Labo6-AprendeFacil
-git pull
-```
-
-### 3. Ejecutar el backend SQLite
-
-Abrir una terminal PowerShell:
-
-```powershell
-cd ruta\del\proyecto\IHC-Labo6-AprendeFacil\backend
-npm install
-npm run dev
-```
-
-Debe aparecer:
-
-```text
-Backend Aprende Fácil activo en http://localhost:3001
-```
-
-Dejar esa terminal abierta.
-
-### 4. Probar el backend en Windows
-
-En otra terminal PowerShell:
-
-```powershell
-Invoke-RestMethod http://localhost:3001/api/progress/demo-student
-```
-
-También se puede usar:
-
-```powershell
-curl.exe http://localhost:3001/api/progress/demo-student
-```
-
-### 5. Ejecutar el frontend en Windows
-
-En otra terminal PowerShell:
-
-```powershell
-cd ruta\del\proyecto\IHC-Labo6-AprendeFacil
-py -m http.server 5500
-```
-
-Si `py` no funciona:
-
-```powershell
-python -m http.server 5500
-```
-
-Abrir en el navegador:
-
-```text
-http://localhost:5500
-```
-
-Usar `http`, no `https`.
-
-## Uso de la aplicación
-
-1. Abrir el frontend en `http://localhost:5500`.
-2. Verificar que el backend esté activo en `http://localhost:3001`.
-3. Seleccionar un nodo de la ruta.
-4. Revisar el panel de información.
-5. Marcar nodos como completados o resolver mini quizzes.
-6. Recargar la página para comprobar que el progreso se mantiene en SQLite.
-7. Usar el chat con API key de Gemini o en modo local simulado.
-
-## API Key de Gemini
-
-Al abrir la aplicación aparece un modal para ingresar una API key de Gemini. Si no se configura una clave, el prototipo puede seguir funcionando con respuestas locales simuladas.
-
-En esta versión académica, la clave se guarda en `localStorage` del navegador. Para una versión de producción, la clave debería manejarse desde el backend mediante variables de entorno y nunca exponerse en el frontend.
-
-No subir capturas, logs, archivos `.env` ni claves reales al repositorio.
-
-## Prueba de temperaturas del agente
-
-En el navegador, abrir DevTools con `F12`, entrar a la consola y ejecutar:
-
-```js
-await app.runTemperatureExperiment('aprendizaje-adaptativo')
-```
-
-Esto permite comparar respuestas del agente con distintas temperaturas.
-
-## Archivos que no deben subirse a GitHub
-
-Revisar que `.gitignore` incluya:
-
-```gitignore
-node_modules/
-backend/node_modules/
-.env
-backend/.env
-*.sqlite
-*.sqlite3
-backend/aprende_facil.sqlite
-```
-
-Sí deben subirse:
-
-```text
-backend/package.json
-backend/package-lock.json
-backend/server.js
-backend/db.js
-backend/schema.sql
-README.md
-index.html
-css/styles.css
-js/main.js
-js/data.js
-js/llm-client.js
-```
-
-El archivo `backend/aprende_facil.sqlite` se genera automáticamente al ejecutar el backend, por lo que no es necesario subirlo.
-
-## Problemas frecuentes
-
-### Error: Cannot find package 'express'
-
-Significa que faltan dependencias del backend. Solución:
+Validaciones de sintaxis principales:
 
 ```bash
-cd backend
-npm install express cors better-sqlite3 dotenv
-npm run dev
+node --check backend/server.js
+node --check backend/db.js
+node --check backend/services/gemini.js
+node --input-type=module --check < js/main.js
+git diff --check
 ```
 
-### Error: Failed to connect to localhost port 3001
+---
 
-El backend no está corriendo. Ejecutar:
+## Documentación
 
-```bash
-cd backend
-npm run dev
-```
+| Documento                                                | Contenido                                                              |
+| -------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)           | Arquitectura, componentes, persistencia, estados y decisiones técnicas |
+| [`docs/INSTALLATION_TESTING.md`](docs/INSTALLATION_TESTING.md) | Instalación en Ubuntu y Windows 11, configuración, ejecución y pruebas |
+| [`docs/Interaction-Human-C.md`](docs/Interaction-Human-C.md)                             | Usabilidad, accesibilidad, VUI, evaluación y principios de interacción |
+| [`docs/REDESIGN_PLAN.md`](docs/REDESIGN_PLAN.md)         | Fases, alcance y criterios de aceptación                               |
+| [`AGENTS.md`](AGENTS.md)                                 | Reglas operativas para asistentes de desarrollo                        |
 
-### Error: Bad request version en el servidor Python
+---
 
-Suele ocurrir cuando se intenta abrir `https://localhost:5500` en vez de `http://localhost:5500`.
+## Seguridad
 
-Usar:
+* La clave de Gemini sólo debe existir en `backend/.env`.
+* El frontend no debe llamar directamente a Gemini.
+* Las respuestas correctas de Demuestra permanecen en el backend.
+* No deben versionarse archivos `.env`, bases SQLite, `node_modules` ni cachés de audio.
+* El contenido externo debe renderizarse mediante mecanismos seguros.
+* Las migraciones deben preservar datos existentes.
 
-```text
-http://localhost:5500
-```
+---
 
-### Error 404 favicon.ico
+## Limitaciones conocidas
 
-No afecta al funcionamiento de la aplicación. Solo indica que no existe un ícono de pestaña configurado.
+* Los temas arbitrarios requieren que Gemini esté disponible.
+* El fallback local sólo cubre contenidos de demostración controlados.
+* Algunas solicitudes de generación pueden requerir reintento ante errores temporales del proveedor.
+* El reconocimiento de voz depende del navegador.
+* La calidad de las voces locales depende del sistema operativo.
+* La reducción completa de movimiento todavía requiere revisión.
+* La ruta de consolidación cuando Diagnostica no detecta debilidades sigue en revisión.
+* El prototipo utiliza actualmente un estudiante de demostración.
+* No existe autenticación multiusuario.
+* Las pruebas automatizadas de interfaz siguen pendientes.
 
-### Error compilando better-sqlite3 en Ubuntu
+---
 
-Instalar herramientas de compilación:
+## Prototipo de diseño
 
-```bash
-sudo apt install -y build-essential python3
-cd backend
-npm install
-```
+[Ver prototipo de Aprende Fácil en Figma](https://www.figma.com/design/zF6fiMKpdjCsF3Wj7RTFZV/proyecto-de-ihc?node-id=98-48&t=5kSstqriQlQlm46X-1)
 
-### Error compilando better-sqlite3 en Windows 11
+---
 
-Normalmente `npm install` debería instalar una versión precompilada. Si falla, instalar **Visual Studio Build Tools 2022** con componentes de C++ y volver a ejecutar:
+## Estado del proyecto
 
-```powershell
-cd backend
-npm install
-```
+| Área                     | Estado                 |
+| ------------------------ | ---------------------- |
+| Constelación Three.js    | Implementada           |
+| Diagnostica              | Implementada           |
+| Refuerza inicial         | Implementado           |
+| Flashcards y práctica    | Implementadas          |
+| Demuestra                | Implementado           |
+| Intentos múltiples       | Implementados          |
+| Tutoría de errores       | Implementada           |
+| Apoyo recomendado        | Implementado           |
+| Persistencia SQLite      | Implementada           |
+| Tutor IA                 | Implementado           |
+| Lectura con navegador    | Implementada           |
+| TTS remoto               | Opcional               |
+| Evaluación con usuarios  | Pendiente o en proceso |
+| Despliegue de producción | Pendiente              |
 
-## API Key de Gemini
+---
 
-Al abrir la aplicación, aparecerá un modal para ingresar la API key de Gemini. Es importante seleccionar "*Guardar* la api" si se quiere probar el modelo.  La clave se guarda en `localStorage` del navegador y no se sube al repositorio.
+## Licencia
 
-### Comando para pruebas de temperaturas
-
-En el navegador presionar f12 y luego en *consola* digitar este codigo para realizar
-pruebas a un mismo prompt modificando la temperatura (0.0 , 0.5 , 1 y 1.5)
-
-```text
-await app.runTemperatureExperiment('interfaz-voz')
-```
-## Enlace del Figma del proyecto
-
-https://www.figma.com/design/zF6fiMKpdjCsF3Wj7RTFZV/proyecto-de-ihc?node-id=98-48&t=5kSstqriQlQlm46X-1
-
-## Estructura del proyecto
-
-```text
-IHC-Labo6-AprendeFacil/
-├── backend/
-│   ├── db.js
-│   ├── package.json
-│   ├── package-lock.json
-│   ├── schema.sql
-│   └── server.js
-├── css/
-│   └── styles.css
-├── docs/
-│   └── NOTAS-INFORME.md
-├── index.html
-├── js/
-│   ├── data.js
-│   ├── llm-client.js
-│   └── main.js
-├── LICENSE
-└── README.md
-```
-
+Consulta el archivo `LICENSE` incluido en el repositorio.

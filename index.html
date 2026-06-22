@@ -13,165 +13,216 @@
         }
     }
     </script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs" type="module"></script>
 </head>
 <body>
     <header id="header">
         <div class="brand-block">
             <h1>Aprende Fácil</h1>
-            <span>Ruta adaptativa de aprendizaje · MVP PC02</span>
+            <span>Ruta adaptativa de aprendizaje</span>
         </div>
-        <nav id="controls" aria-label="Controles principales del prototipo">
-            <button id="btn-view-line" class="toggle-btn active" type="button" aria-pressed="true">Vista línea</button>
-            <button id="btn-view-spiral" class="toggle-btn" type="button" aria-pressed="false">Vista espiral</button>
-            <button id="btn-connections" class="toggle-btn" type="button" aria-pressed="false">Ver conexiones</button>
-            <button id="btn-reset" class="control-btn" type="button">Reiniciar vista</button>
-            <button id="btn-reset-progress" class="control-btn danger" type="button">Borrar progreso</button>
-            <select id="filter-category" aria-label="Filtrar nodos por categoría">
-                <option value="all">Todas las categorías</option>
-                <option value="concepto">Conceptos</option>
-                <option value="interfaz">Interfaces</option>
-                <option value="evaluacion">Evaluación</option>
-                <option value="accesibilidad">Accesibilidad</option>
-                <option value="gamificacion">Gamificación</option>
-            </select>
-            <input type="search" id="search-node" placeholder="Buscar nodo..." aria-label="Buscar nodo de la ruta">
+        <nav id="controls" aria-label="Controles de la ruta">
+            <button id="btn-reset" class="control-btn" type="button">Centrar constelación</button>
+            <button id="btn-route-reset" class="control-btn danger" type="button">Reiniciar esta ruta</button>
+            <button id="btn-new-topic" class="control-btn" type="button">Estudiar otro tema</button>
+            <button id="btn-tutor" class="control-btn tutor-global" type="button"
+                aria-haspopup="dialog" aria-controls="tutor-dialog">
+                Tutor IA
+            </button>
         </nav>
     </header>
 
-    <aside id="progress-panel" aria-live="polite">
-        <p class="eyebrow">Personalización continua</p>
-        <h2>Progreso del estudiante</h2>
-        <div class="progress-bar" aria-label="Porcentaje de progreso">
-            <div id="progress-fill"></div>
-        </div>
-        <p id="progress-text">0% completado · 0/6 nodos</p>
-        <p id="badge-text" class="badge">Insignia: Explorador inicial</p>
-        <p id="diagnostic-text" class="small-note">Diagnóstico: pendiente</p>
-    </aside>
+    <nav id="stage-navigation" class="stage-navigation" aria-labelledby="stage-navigation-title">
+        <h2 id="stage-navigation-title" class="sr-only">Etapas de aprendizaje</h2>
+        <button class="stage-button diagnostic" type="button" data-node-id="diagnostic">
+            <span class="stage-button-name">Diagnostica</span>
+            <span class="stage-button-state">Disponible</span>
+        </button>
+        <button class="stage-button reinforcement" type="button" data-node-id="reinforcement" aria-disabled="true">
+            <span class="stage-button-name">Refuerza</span>
+            <span class="stage-button-state">Bloqueado</span>
+        </button>
+        <button class="stage-button assessment" type="button" data-node-id="assessment" aria-disabled="true">
+            <span class="stage-button-name">Demuestra</span>
+            <span class="stage-button-state">Bloqueado</span>
+        </button>
+    </nav>
 
-    <aside id="info-panel" class="hidden" aria-live="polite">
-        <button id="info-close" aria-label="Cerrar panel de información">&times;</button>
-        <p id="node-progress-state" class="node-state">Nodo no iniciado</p>
-        <h3 id="info-title"></h3>
-        <p id="info-year"></p>
-        <p id="info-summary"></p>
-        <p id="info-category"></p>
-        <div id="info-help" class="context-help"></div>
-        <div class="info-actions">
-            <button id="btn-complete-node" class="secondary-action" type="button">Marcar completado</button>
-            <button id="btn-quiz" class="secondary-action" type="button">Resolver mini quiz</button>
-            <button id="btn-share" class="secondary-action" type="button">Compartir avance</button>
-            <button id="btn-chat" class="chat-btn" type="button">Conversar con agente</button>
-        </div>
-        <div id="quiz-panel" class="hidden"></div>
-        <textarea id="share-output" class="hidden" readonly aria-label="Mensaje generado para compartir avance"></textarea>
-    </aside>
-
-    <section id="chat-panel" class="hidden" aria-live="polite">
-        <div id="chat-header">
-            <img id="chat-avatar" src="" alt="Avatar del agente">
-            <div>
-                <h3 id="chat-name"></h3>
-                <span id="chat-status">Agente disponible</span>
-            </div>
-            <button id="chat-close" aria-label="Cerrar chat">&times;</button>
-        </div>
-        <div id="chat-messages"></div>
-        <div id="chat-tools">
-            <label for="temperature-select">Temperatura:</label>
-            <select id="temperature-select" aria-label="Temperatura del agente">
-                <option value="0">0.0 Preciso</option>
-                <option value="0.5" selected>0.5 Equilibrado</option>
-                <option value="1">1.0 Creativo</option>
-                <option value="1.5">1.5 Muy creativo</option>
-            </select>
-
-            <label for="voice-profile-select">Perfil VUI:</label>
-            <label for="tts-provider-select">Motor TTS:</label>
-            <select id="tts-provider-select" aria-label="Motor de texto a voz">
-                <option value="browser" selected>Navegador</option>
-                <option value="elevenlabs">ElevenLabs</option>
-            </select>
-            <select id="voice-profile-select" aria-label="Perfil de personalidad de voz">
-                <option value="tutor" selected>Tutor claro</option>
-                <option value="coach">Coach motivador</option>
-                <option value="formal">Formal académico</option>
-                <option value="simple">Modo simple</option>
-            </select>
-
-            <label class="voice-auto">
-                <input type="checkbox" id="auto-speak-toggle">
-                Leer automáticamente
-            </label>
-
-            <button id="btn-speak-last" type="button">🔊 Leer</button>
-            <button id="btn-voice-input" type="button">🎙️ Dictar</button>
-            <button id="btn-stop-speech" type="button">⏹️ Detener</button>
-        </div>
-        <div id="chat-input-area">
-            <input type="text" id="chat-input" placeholder="Pregunta sobre este nodo..." aria-label="Mensaje para el agente">
-            <button id="chat-send" type="button">Enviar</button>
-        </div>
+    <section id="weakness-navigation" class="weakness-navigation hidden"
+        aria-labelledby="weakness-navigation-title">
+        <h2 id="weakness-navigation-title">Puntos débiles activos</h2>
+        <p id="weakness-navigation-status" class="weakness-navigation-status" role="status"></p>
+        <div id="weakness-navigation-list" class="weakness-navigation-list"></div>
     </section>
 
-    <div id="api-key-modal" class="modal">
-        <div class="modal-content">
-            <h3>Configurar API Key de Gemini</h3>
-            <p>Para probar el agente LLM real, pega una API key de Google AI Studio. La clave se guarda solo en localStorage del navegador.</p>
-            <p>También puedes omitirla: el prototipo seguirá funcionando con respuestas locales simuladas para no consumir cuota.</p>
-            <p><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Abrir Google AI Studio</a></p>
-            <input type="password" id="api-key-input" placeholder="Ingresa tu API key" autocomplete="off">
-            <div class="modal-buttons">
-                <button id="btn-save-key" type="button">Guardar</button>
-                <button id="btn-skip-key" class="secondary" type="button">Omitir y usar modo local</button>
-            </div>
-            <p class="small-note">No subas capturas, logs ni archivos que muestren la clave.</p>
-        </div>
-    </div>
-
-    <aside id="legend">
-        <h4>Nodos de la ruta</h4>
-
-        <div id="legend-node-list"></div>
-
-        <hr>
-
-        <div class="legend-item">
-            <span class="state-dot completed"></span> Completado
-        </div>
-        <div class="legend-item">
-            <span class="state-dot current"></span> Siguiente sugerido
-        </div>
-    </aside>
-
-    <aside id="help-panel">
-        <h4>Ayuda contextual</h4>
-        <p>Selecciona un nodo para ver su propósito, resolver un mini quiz, escuchar respuestas por voz o conversar con un agente. La línea guía el flujo principal; la espiral sirve para exploración.</p>
-    </aside>
-
-    <aside id="material-panel">
-        <h4>Material de estudio</h4>
-
-        <label for="pdf-input">Subir PDF:</label>
-        <input id="pdf-input" type="file" accept="application/pdf">
-
-        <div class="material-actions">
-            <button id="btn-pdf-summary" type="button">Generar resumen</button>
-            <button id="btn-pdf-flashcards" type="button">Generar flashcards</button>
-        </div>
-
-        <p id="pdf-status" class="small-note">No se ha cargado ningún PDF.</p>
-
-        <textarea 
-            id="pdf-preview" 
-            readonly 
-            placeholder="Aquí aparecerá el texto extraído del PDF..."
-            aria-label="Texto extraído del PDF"></textarea>
-    </aside>
-
-    <main id="canvas-container" aria-label="Visualización 3D de la ruta de aprendizaje"></main>
+    <main id="canvas-container" aria-label="Constelación 3D de las etapas de aprendizaje"></main>
     <div id="tooltip" class="hidden" role="tooltip"></div>
+
+    <dialog id="node-dialog" aria-labelledby="dialog-node-title" aria-describedby="dialog-node-description dialog-node-state">
+        <div class="node-dialog-content">
+            <header class="node-dialog-header">
+                <span class="node-dialog-icon" aria-hidden="true"></span>
+                <h2 id="dialog-node-title"></h2>
+                <button id="dialog-tutor" class="dialog-tutor" type="button"
+                    aria-haspopup="dialog" aria-controls="tutor-dialog">
+                    Tutor IA
+                </button>
+            </header>
+            <p id="dialog-node-description"></p>
+            <p id="dialog-node-state" class="node-dialog-state" role="status"></p>
+
+            <section id="diagnostic-workflow" class="diagnostic-workflow hidden" aria-label="Flujo de diagnóstico">
+                <form id="diagnostic-source-form" class="diagnostic-step">
+                    <h3>1. Define el material</h3>
+                    <label for="diagnostic-topic">Tema</label>
+                    <input id="diagnostic-topic" name="topic" type="text" maxlength="300"
+                        placeholder="Ejemplo: Derivadas de Cálculo I">
+
+                    <label for="diagnostic-pdf">PDF opcional</label>
+                    <input id="diagnostic-pdf" name="pdf" type="file" accept="application/pdf,.pdf">
+                    <p id="diagnostic-pdf-status" class="diagnostic-help">
+                        Se extraerá texto en el navegador. El archivo completo no se guardará.
+                    </p>
+
+                    <button id="diagnostic-analyze" class="diagnostic-primary" type="submit">
+                        Analizar material
+                    </button>
+                </form>
+
+                <form id="diagnostic-confirm-form" class="diagnostic-step hidden">
+                    <h3>2. Confirma antes de comenzar</h3>
+                    <p id="diagnostic-review-help" class="diagnostic-help">
+                        Revisa estas sugerencias. Puedes corregirlas antes de generar el diagnóstico.
+                    </p>
+
+                    <div id="diagnostic-document-title-group" class="diagnostic-readonly hidden">
+                        <span class="diagnostic-readonly-label">Título del documento</span>
+                        <p id="diagnostic-document-title"></p>
+                    </div>
+
+                    <p id="diagnostic-analysis-origin" class="diagnostic-source" role="status"></p>
+                    <ul id="diagnostic-analysis-warnings" class="diagnostic-warnings hidden"></ul>
+
+                    <label for="diagnostic-confirmed-topic">Tema sugerido</label>
+                    <input id="diagnostic-confirmed-topic" type="text" maxlength="300" required
+                        aria-describedby="diagnostic-review-help diagnostic-generation-warning">
+
+                    <label for="diagnostic-subtopics">Subtemas sugeridos</label>
+                    <textarea id="diagnostic-subtopics" rows="6" required
+                        aria-describedby="diagnostic-subtopics-help diagnostic-generation-warning"></textarea>
+                    <p id="diagnostic-subtopics-help" class="diagnostic-help">
+                        Escribe un subtema por línea. Confirma entre dos y cuatro.
+                    </p>
+
+                    <p id="diagnostic-generation-warning"
+                        class="diagnostic-generation-warning hidden" role="status" tabindex="-1"></p>
+
+                    <div class="diagnostic-actions diagnostic-confirm-actions">
+                        <button id="diagnostic-back" class="diagnostic-secondary" type="button">
+                            Volver
+                        </button>
+                        <button id="diagnostic-save-draft" class="diagnostic-secondary" type="button">
+                            Guardar borrador
+                        </button>
+                        <button id="diagnostic-demo-topic" class="diagnostic-secondary hidden" type="button">
+                            Elegir tema de demostración
+                        </button>
+                        <button id="diagnostic-confirm" class="diagnostic-primary" type="submit">
+                            Confirmar y generar 4 preguntas
+                        </button>
+                    </div>
+                    <p id="diagnostic-draft-status" class="diagnostic-help" role="status"></p>
+                </form>
+
+                <form id="diagnostic-question-form" class="diagnostic-step hidden">
+                    <p id="diagnostic-question-progress" class="diagnostic-question-progress"></p>
+                    <p id="diagnostic-question-source" class="diagnostic-source"></p>
+                    <p id="diagnostic-question-subtopic" class="diagnostic-subtopic"></p>
+                    <fieldset>
+                        <legend id="diagnostic-question-text"></legend>
+                        <div id="diagnostic-options" class="diagnostic-options"></div>
+                    </fieldset>
+                    <div class="diagnostic-actions">
+                        <button id="diagnostic-unknown" class="diagnostic-secondary" type="button">
+                            No lo sé
+                        </button>
+                        <button id="diagnostic-answer" class="diagnostic-primary" type="submit">
+                            Guardar respuesta
+                        </button>
+                    </div>
+                </form>
+
+                <section id="diagnostic-summary" class="diagnostic-step hidden" tabindex="-1">
+                    <h3>Etapa completada</h3>
+                    <p id="diagnostic-route-progress">Progreso de la ruta: 1 de 3</p>
+                    <p id="diagnostic-score"></p>
+                    <p id="diagnostic-summary-source" class="diagnostic-source"></p>
+                    <p class="diagnostic-clarification">
+                        Esta es una estimación inicial. El dominio final se comprobará en Demuestra.
+                    </p>
+                    <div class="diagnostic-summary-grid">
+                        <div>
+                            <h4>Evidencias favorables</h4>
+                            <ul id="diagnostic-strengths"></ul>
+                        </div>
+                        <div>
+                            <h4>Brechas detectadas</h4>
+                            <ul id="diagnostic-weaknesses"></ul>
+                            <p id="diagnostic-no-gaps" class="diagnostic-help hidden"></p>
+                        </div>
+                    </div>
+                    <h4>Evidencia inicial por subtema</h4>
+                    <ul id="diagnostic-mastery" class="diagnostic-mastery"></ul>
+                    <p class="diagnostic-next">
+                        Refuerza está disponible para consolidar y profundizar los conceptos.
+                    </p>
+                    <button id="diagnostic-continue" class="diagnostic-primary" type="button">
+                        Continuar a Refuerza
+                    </button>
+                </section>
+
+                <p id="diagnostic-error" class="diagnostic-error hidden" role="alert"></p>
+            </section>
+
+            <section id="stage-placeholder" class="stage-placeholder hidden"></section>
+
+            <button id="dialog-close" class="node-dialog-close" type="button">Cerrar</button>
+        </div>
+    </dialog>
+
+    <dialog id="tutor-dialog" class="tutor-dialog"
+        aria-labelledby="tutor-title" aria-describedby="tutor-context tutor-live-status">
+        <div class="tutor-dialog-content">
+            <header class="tutor-header">
+                <div>
+                    <p class="tutor-eyebrow">Herramienta transversal</p>
+                    <h2 id="tutor-title">Tutor IA</h2>
+                </div>
+                <button id="tutor-close" class="tutor-close" type="button"
+                    aria-label="Cerrar Tutor IA">×</button>
+            </header>
+
+            <p id="tutor-context" class="tutor-context"></p>
+            <div id="tutor-messages" class="tutor-messages" role="log"
+                aria-live="polite" aria-relevant="additions text"
+                aria-label="Historial de la conversación actual"></div>
+
+            <div class="tutor-voice-controls" aria-label="Controles de voz">
+                <button id="tutor-read" type="button">Leer contenido</button>
+                <button id="tutor-stop-read" type="button" disabled>Detener lectura</button>
+                <button id="tutor-dictate" type="button">Dictar</button>
+                <button id="tutor-stop-dictate" type="button" disabled>Detener dictado</button>
+            </div>
+            <p id="tutor-live-status" class="tutor-live-status"
+                aria-live="polite" aria-atomic="true"></p>
+
+            <form id="tutor-form" class="tutor-form">
+                <label for="tutor-input">Escribe tu pregunta</label>
+                <textarea id="tutor-input" name="message" rows="3"
+                    maxlength="1200" required></textarea>
+                <button id="tutor-send" type="submit">Enviar al Tutor</button>
+            </form>
+        </div>
+    </dialog>
 
     <script type="module" src="js/main.js"></script>
 </body>

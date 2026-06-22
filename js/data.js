@@ -7,7 +7,7 @@ const BASE_RULES = `
 REGLAS GENERALES DEL AGENTE:
 - Responde como apoyo académico dentro del prototipo Aprende Fácil.
 - Usa lenguaje claro para estudiantes universitarios.
-- No prometas funciones no implementadas: no hay backend, login, LMS real ni colaboración en tiempo real.
+- No prometas funciones no implementadas: no hay login, LMS real ni colaboración en tiempo real.
 - Si algo es simulado en el MVP, dilo explícitamente.
 - Prioriza explicaciones breves, orientación práctica y prevención de errores.
 - Si la pregunta es ambigua, pide una aclaración corta.
@@ -34,7 +34,7 @@ export const learningData = {
             modulo: 'Personalización continua',
             agente: 'Tutor Diagnóstico',
             resumen: 'Identifica conocimientos previos y nivel inicial del estudiante para orientar la ruta de aprendizaje.',
-            ayuda: 'Empieza aquí. Este nodo simula una prueba de entrada y registra el punto de partida en localStorage.',
+            ayuda: 'Empieza aquí. Este nodo simula una prueba de entrada y registra el punto de partida mediante la persistencia disponible.',
             conexiones: ['ruta-sugerida'],
             quiz: {
                 question: '¿Cuál es el objetivo principal del diagnóstico inicial?',
@@ -72,7 +72,7 @@ FORMATO: diagnóstico breve, pregunta de aclaración si falta información y rec
                     'Porque elimina por completo la navegación 3D',
                     'Porque representa mejor el aprendizaje secuencial y reduce carga cognitiva',
                     'Porque impide usar filtros y búsqueda',
-                    'Porque obliga a usar API de Gemini'
+                    'Porque obliga a usar un proveedor específico'
                 ],
                 correctIndex: 1,
                 success: 'Correcto. La línea conserva la interfaz no convencional, pero hace más defendible el flujo de aprendizaje.',
@@ -100,7 +100,7 @@ FORMATO: idea central, ejemplo breve y sugerencia de siguiente paso.`,
                 question: 'En este MVP, ¿qué dato se usa para personalizar el avance?',
                 options: [
                     'Datos biométricos reales',
-                    'Progreso y resultados guardados en localStorage',
+                    'Progreso y resultados registrados por la aplicación',
                     'Historial académico oficial de la universidad',
                     'Reconocimiento facial'
                 ],
